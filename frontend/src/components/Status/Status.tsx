@@ -6,7 +6,7 @@ import UpNext from './components/UpNext';
 import Highlight from './components/Highlight';
 import Toolbar from './components/Toolbar';
 import MachineCard,{ getProgress } from './MachineCard';
-import { useMachineStatus } from 'src/hooks/useMachines';
+import { useMachines } from 'src/hooks/useMachines';
 import Info from 'src/components/Info';
 import { UserPermission } from 'src/enums';
 import useAuth from '../Auth/useAuth';
@@ -97,7 +97,7 @@ export const Status : React.FC = () => {
     const [activeFilters, setActiveFilters] = useState<string[]>([]);
     const STATUS_FILTERS = ["In Progress", "Completed", "Available", "Failed", "Maintenance"];
     
-    const {data: machines, error, isError, isLoading, refetch} = useMachineStatus();
+    const {data: machines, error, isError, isLoading, refetch} = useMachines();
 
     const { hasPermission } = useAuth();
     const canClear = hasPermission(UserPermission.CAN_CLEAR_MACHINES);
