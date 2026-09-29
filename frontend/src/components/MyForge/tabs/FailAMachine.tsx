@@ -112,12 +112,15 @@ export const FailAMachineForm: React.FC = () => {
             noticeable_fault: noticeableFaults.join(", "),
             percentage: estimatedPercentCompleted,  // null when unknown; email omits it
         };
-        failMachineMutation.mutate(data, {onSuccess: () => {
+        failMachineMutation.mutate(data, {
+            onSuccess: () => {
             // Clear form
             const form = document.querySelector(".usage-form") as HTMLFormElement;
             form.reset();
             resetFormFields();
-        }})
+            },
+            onSettled: () => setIsSubmitting(false)
+        });
     };
 
     /**

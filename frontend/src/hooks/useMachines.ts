@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AxiosError } from "axios";
 import { useNavigate } from "react-router-dom";
-import { clearMachine, failMachine, fetchFailableMachines, fetchMachines, fetchMachineSchema, fetchMachineStatus, useMachine } from "src/apis/MachinesAPI";
+import { clearFinishedMachines, clearMachine, failMachine, fetchFailableMachines, fetchMachines, fetchMachineSchema, fetchMachineStatus, useMachine } from "src/apis/MachinesAPI";
 
 export function useMachines() {
     return useQuery({
@@ -41,6 +41,34 @@ export function useMachineClear() {
     const queryClient = useQueryClient();
     return useMutation({
         mutationFn: clearMachine,
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ["machine", "status"] });
+        },
+        onError: (error) => {
+            if (error instanceof AxiosError) {
+                alert(error.response?.status);
+                switch (error.response?.status) {
+                    case 404:
+                        alert('Machine not found. Please check the machine ID.');
+                        break;
+                    case 403:
+                        alert('Error, not authenticated. Must be logged in to clear machines.');
+                        break;
+                    default:
+                        alert(`Failed to clear machine: ${error.response?.statusText}`);
+                        break;
+                }
+            } else {
+                alert(`Failed to clear machine: ${error.message}`);
+            }
+        }
+    });
+}
+
+export function useMachineClearFinished() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: clearFinishedMachines,
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["machine", "status"] });
         },

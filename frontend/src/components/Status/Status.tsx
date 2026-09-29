@@ -6,7 +6,7 @@ import UpNext from './components/UpNext';
 import Highlight from './components/Highlight';
 import Toolbar from './components/Toolbar';
 import MachineCard,{ getProgress } from './MachineCard';
-import { useMachineStatus } from 'src/hooks/useMachines';
+import { useMachineClearFinished, useMachineStatus } from 'src/hooks/useMachines';
 import Info from 'src/components/Info';
 import { UserPermission } from 'src/enums';
 import useAuth from '../Auth/useAuth';
@@ -103,6 +103,8 @@ export const Status : React.FC = () => {
     const canClear = hasPermission(UserPermission.CAN_CLEAR_MACHINES);
     const [isClearing, setIsClearing] = useState(false);
 
+    const clearFinishedMutation = useMachineClearFinished();
+
     /**
      * Release every machine whose print has finished, in one go.
      *
@@ -112,23 +114,24 @@ export const Status : React.FC = () => {
      */
     const handleClearFinished = async () => {
         setIsClearing(true);
-        try {
-            const cleared = await OmniAPI.clearFinished();
-            // Nothing to clear is a normal answer, not a failure -- usually it
-            // means someone has already been round.
-            alert(
-                cleared.length
-                    ? `Cleared ${cleared.length} machine${cleared.length === 1 ? "" : "s"}: ${cleared.join(", ")}`
-                    : "No finished prints to clear."
-            );
-            await fetchMachines();
-        } catch (error: any) {
-            console.error("Error clearing finished machines:", error);
-            alert(error?.response?.data?.detail ?? "Could not clear the finished machines, please try again.");
-        } finally {
-            setIsClearing(false);
-        }
+        clearFinishedMutation.mutate(undefined, {
+            onSuccess: (data, variables, result) => {
+                const cleared = result as string[]
+                alert(
+                    cleared.length
+                        ? `Cleared ${cleared.length} machine${cleared.length === 1 ? "" : "s"}: ${cleared.join(", ")}`
+                        : "No finished prints to clear."
+                );
+            },
+            onError: (data, variables, error) => {
+                console.error("Error clearing finished machines:", error);
+                alert(error?.response?.data?.detail ?? "Could not clear the finished machines, please try again.");
+            },
+            onSettled: () => setIsClearing(false);
+        });
     };
+
+
 
     const filteredMachines = useMemo(() => {
         if (activeFilters.length === 0) return machines;

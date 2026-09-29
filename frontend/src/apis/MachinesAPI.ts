@@ -51,6 +51,10 @@ export async function clearMachine(machineId: string) {
     return await post(`/clear/${machineId}`);
 }
 
+export async function clearFinishedMachines() {
+    return await post('/clear-finished');
+}
+
 export async function failMachine(data: Record<string, any>) {
     return await post('/fail/', data);
 }
