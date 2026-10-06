@@ -3,7 +3,6 @@ import { OmniAPI } from "src/apis/OmniAPI";
 import { CheckboxInput, CustomForm, CustomFormField, DropdownInput, FormIcon, TextInput } from "src/components/Forms/Form";
 import { emptyMachine, Machine, Resource } from "src/interfaces";
 import { v4 as uuidv4 } from "uuid";
-import { useNavigate } from "react-router-dom"
 import '../../Forms/styles/Form.scss';
 import '../styles/UseAMachine.scss';
 import * as Select from '@radix-ui/react-select';
@@ -16,6 +15,8 @@ import { UserPermission } from "src/enums";
 interface MachineSchemaResponse {
     [key: string]: any;
 }
+import { useMachines, useMachineSchema, useMachineUse } from "src/hooks/useMachines";
+import Info from "src/components/Info";
 
 /** Database IDs specific to UsageForm Testing
  * Resource IDs:
@@ -45,9 +46,9 @@ interface MachineSchemaResponse {
 
 export const DynamicMachineForm: React.FC = () => {
 
-    const [machines, setMachines] = useState<Machine[]>([]);
-    const [selectedMachineId, setSelectedMachineId] = useState<string>("0");
-    const [schema, setSchema] = useState<MachineSchemaResponse>({});
+    const {data: machines, error: machinesError, refetch: refetchMachines} = useMachines();
+    const [selectedMachineId, setSelectedMachineId] = useState<string|undefined>(undefined);
+    const {data: schema, error: schemaError, refetch: refetchSchema} = useMachineSchema(selectedMachineId);
     const [formData, setFormData] = useState<{ [key: string]: any }>({ hours: 0, minutes: 0, policy: false, reprint: false });
     const [slotValues, setSlotValues] = useState<ResourceSlotElement[]>([{
         slot_id: "_",
@@ -59,27 +60,14 @@ export const DynamicMachineForm: React.FC = () => {
     const [resourceUsageForm, setResourceUsageForm] = useState<ReactNode>(null);
     const [page, setPage] = useState<number>(1);
     const [status, setStatus] = useState<{ text: string; type: "error" | "success" | "warning" | "" }>({ text: "", type: "" });
-    // Set when a reprint has been previewed and will not be free: holds the
-    // reason, and turns the next submit into a confirmation. Null means
-    // nothing has been quoted, so a submit previews first.
-    const [confirmCharge, setConfirmCharge] = useState<string | null>(null);
-    const navigate = useNavigate();
+    function updateStatus(message: string, type: string) {
+        setStatus({ text: message, type: type as "error" | "success" | "warning" | ""});
+    }
+    const useMachineMutation = useMachineUse(updateStatus);
     const { hasPermission } = useAuth();
     // Disabled machines are only listed for machine editors / superusers, and can't be selected by anyone
     const canSeeDisabled = hasPermission(UserPermission.CAN_EDIT_MACHINES);
-
-    /**
-     * Initial Step on Load
-     */
-    useEffect(() => {
-        const fetchMachines = async () => {
-            const allMachines: Machine[] = await OmniAPI.getEvery("machines");
-            console.log("All machines:", allMachines);
-            setMachines(allMachines);
-        };
-
-        fetchMachines();
-    }, []);
+    const [confirmCharge, setConfirmCharge] = useState<string | null>(null);
 
 
     /**
@@ -94,27 +82,10 @@ export const DynamicMachineForm: React.FC = () => {
 
 
     /**
-     * Fetch Machine Schema on Machine Selection
-     */
-    useEffect(() => {
-        if (selectedMachineId == "0") return;
-
-        const fetchSchema = async () => {
-            const schemaData: MachineSchemaResponse = await OmniAPI.get("use", `${selectedMachineId}/schema`);
-            console.log("Schema for machine:", schemaData);
-            setSchema(schemaData);
-        };
-
-        fetchSchema();
-
-    }, [selectedMachineId]);
-
-
-    /**
      * Generate Resource Usage Form on Schema Load
      */
     useEffect(() => {
-        if (!schema.resource_slots) return;
+        if (!schema?.resource_slots) return;
 
         const initialValues: ResourceSlotElement[] = schema.resource_slots.map((slot: ResourceSlotSchema) => ({
             slot_id: slot.resource_slot_id,
@@ -144,10 +115,9 @@ export const DynamicMachineForm: React.FC = () => {
         setResourceUsageForm(newResourceUsageForm);
     }, [schema]);
 
-    function updateStatus(message: string, type: string) {
-        setStatus({ text: message, type: type as "error" | "success" | "warning" | ""});
+    useEffect(() => {
         try { document.getElementById('status-text')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch {console.log('Failed to display status text')}
-    }
+    }, [status]);
     function clearStatus() {updateStatus("", "");}
 
     const toCount = (value: unknown) => {
@@ -165,7 +135,7 @@ export const DynamicMachineForm: React.FC = () => {
     /**
      * Handle Form Submission
      */
-    const handleSubmit = async (event: FormEvent) => {
+    const handleSubmit = async (event: SubmitEvent) => {
         event.preventDefault();
 
         if (!formData.policy) {
@@ -197,73 +167,26 @@ export const DynamicMachineForm: React.FC = () => {
 
         console.log("Usage Data:", usageData);
 
-        try {
-            // Ticking the reprint box is a claim, and whether it holds depends
-            // on the size of this print against the failed one. Ask before
-            // logging anything, so a member whose reprint does not qualify is
-            // told why and gets to decide -- rather than reading the reason
-            // off a charge that has already landed and a machine already
-            // taken. Only the charged answer stops here; a free one carries
-            // straight on.
-            if (formData.reprint && confirmCharge === null) {
-                const quote = await OmniAPI.previewUse(selectedMachineId, usageData);
-                if (!quote?.free_reprint && quote?.reprint_note) {
-                    setConfirmCharge(quote.reprint_note);
-                    updateStatus(
-                        `${quote.reprint_note} Nothing has been logged. Submit again to run it as a normal paid print, or go back and change it.`,
-                        "warning",
-                    );
-                    return;
+        if (formData.reprint && confirmCharge === null) {
+            useMachineMutation.mutate({machineId: selectedMachineId ?? "", data: usageData, preview: true}, {
+                onSuccess: (data, variables, result) => {
+                    const quote = result.data;
+                    if (!quote?.free_reprint && quote?.reprint_note) {
+                        setConfirmCharge(quote.reprint_note);
+                        updateStatus(
+                            `${quote.reprint_note} Nothing has been logged. Submit again to run it as a normal paid print, or go back and change it.`,
+                            "warning",
+                        );
+                        return;
+                    }
                 }
-            }
-
-            const response = await OmniAPI.use(selectedMachineId, usageData);
-            console.log("Usage Response:", response);
-
-            // The usage was logged. What comes back says what it cost and,
-            // when a reprint didn't qualify for a free one, why it was
-            // charged -- which is not an error, so it arrives here rather
-            // than as a failure.
-            if (response?.free_reprint) {
-                updateStatus("Usage submitted. This reprint is free.", "success");
-                window.setTimeout(() => navigate('../../status'), 2000);
-            } else if (response?.reprint_note) {
-                updateStatus(response.reprint_note, "warning");
-                // Longer than a plain success on purpose: there is something
-                // to read here before the page moves on.
-                window.setTimeout(() => navigate('../../status'), 6000);
-            } else {
-                updateStatus("Usage submitted successfully.", "success");
-                window.setTimeout(() => navigate('../../status'), 1000);
-            }
-
-        } catch (error: any) {
-            const detail: string = error?.response?.data?.detail ?? error?.detail ?? "";
-            if (error.status == 409 && /maintenance/i.test(detail)) {
-                updateStatus("This machine is under maintenance and can't be used right now.", "error");
-            } else if (error.status == 409 && /disabled/i.test(detail)) {
-                updateStatus("This machine is disabled and can't be used.", "error");
-            } else if (error.status == 409) {
-                updateStatus("This machine is already in use. Please clear it before submitting a new usage.", "error");
-            } else if (error.status == 400 && /just claimed by another/i.test(detail)) {
-                updateStatus(detail, "warning");
-            } else if (error.status == 404) {
-                updateStatus("The selected machine does not exist.", "error");
-            } else if (error.status == 403) {
-                updateStatus("You are not permitted to use this machine.", "error");
-            } else if (error.status == 422) {
-                const problems = Array.isArray(error?.response?.data?.detail)
-                    ? error.response.data.detail.map((d: any) => `${(d.loc ?? []).slice(1).join(' → ')}: ${d.msg}`).join('; ')
-                    : detail;
-                console.error("Usage form rejected:", error?.response?.data);
-                updateStatus(`Some of the form data was invalid${problems ? ` (${problems})` : ''}. Please check the form and try again.`, "error");
-            } else {
-                updateStatus("An error occurred. Please try again.", "error");
-            }
+            })
         }
+        useMachineMutation.mutate({machineId: selectedMachineId ?? "", data: usageData});
     };
 
     const validateResourceUsage = (slotValue: ResourceSlotElement) => {
+        if (!schema) return "Loading...";
         if (!schema.resource_slots.find((slot: ResourceSlotSchema) => slot.resource_slot_id === slotValue.slot_id)?.allow_own_material && slotValue.own) {
             const displayName = schema.resource_slots.find((slot: ResourceSlotSchema) => slot.resource_slot_id === slotValue.slot_id)?.display_name;
             return `${displayName} does not allow personal material.`
@@ -324,6 +247,9 @@ export const DynamicMachineForm: React.FC = () => {
         }
         setPage(page);
     };
+
+    if (machinesError !== null) return (<Info><p>Error: {machinesError.message}</p><button onClick={() => refetchMachines()}>Retry</button></Info>);
+    if (schemaError !== null) return (<Info><p>Error: {schemaError.message}</p><button onClick={() => refetchSchema()}>Retry</button></Info>);
 
 
     return (

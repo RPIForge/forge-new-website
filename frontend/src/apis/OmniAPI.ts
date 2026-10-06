@@ -1,5 +1,45 @@
 import { api, publicApi } from "./configs/axiosConfigs";
 
+export async function get(url: string, params?: Record<string, any>) {
+    const response = await api.request({
+        url,
+        method: "GET",
+        params,
+        headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${localStorage.getItem("authToken")}`,
+        },
+    });
+
+    return response.data
+}
+
+export async function getPublic(url: string, params?: Record<string, any>) {
+    const response = await publicApi.request({
+        url,
+        method: "GET",
+        params,
+        headers: {
+            "Content-Type": "application/json",
+        },
+    });
+
+    return response.data;
+}
+export async function post(url: string, data?: Record<string, any>) {
+    const response = await api.request({
+        url,
+        method: "POST",
+        data,
+        headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${localStorage.getItem("authToken")}`,
+        },
+    });
+
+    return response.data;
+}
+
 export const OmniAPI = {
     // Fetch every item of a type. List endpoints return 20 items by default,
     // so this keeps requesting pages until the last one comes back short.
@@ -83,38 +123,6 @@ export const OmniAPI = {
 
         return response.data;
     },
-    clear: async (id: string) => {
-        const response = await api.request({
-            url: `/clear/${id}`,
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                Authorization: `Bearer ${localStorage.getItem("authToken")}`,
-            },
-        });
-        if (response.status != 200) throw response.data;
-
-        return response.data;
-    },
-    // What a usage would come to, without logging it. Same body as use(),
-    // same answer shape; the backend runs the identical checks and pricing
-    // and writes nothing. The form asks before submitting so a reprint that
-    // does not qualify can be explained before it is charged.
-    previewUse: async (machine_id: string, data: Record<string, any>) => {
-        const response = await api.request({
-            url: `/use/${machine_id}/preview`,
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                Authorization: `Bearer ${localStorage.getItem("authToken")}`,
-            },
-            data: data,
-        });
-        if (response.status != 200) throw response.data;
-
-        return response.data;
-    },
-
     use: async (machine_id: string, data: Record<string, any>) => {
         const response = await api.request({
             url: `/use/${machine_id}`,
