@@ -1,5 +1,5 @@
 import { AllMachinesStatusResponse } from "src/interfaces";
-import { get, getPublic, OmniAPI, post } from "./OmniAPI";
+import { get, getPublic, post } from "./OmniAPI";
 import { Machine, MachineSchemas } from "src/interfaces/machines";
 
 export async function fetchMachines() {
@@ -22,8 +22,6 @@ export async function fetchMachineStatus() {
         ...data.groups.flatMap((group) => group.machines),
     ];
 
-    // console.log("Flattened Machines:", flattenedMachines);
-
     const transformedMachines = flattenedMachines.map((machine) => ({
         ...machine,
         group_id: machine.group_id,
@@ -42,7 +40,6 @@ export async function fetchMachineStatus() {
         failed_at: machine.failed_at ? new Date(machine.failed_at) : undefined,
     }));
 
-    // console.log("Machines:", transformedMachines);
     return transformedMachines;
 }
 

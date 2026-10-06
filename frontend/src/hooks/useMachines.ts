@@ -3,7 +3,7 @@ import { AxiosError } from "axios";
 import { useNavigate } from "react-router-dom";
 import { clearMachine, fetchMachines, fetchMachineSchema, fetchMachineStatus, useMachine } from "src/apis/MachinesAPI";
 
-export function useMachines(refetchInterval?: number) {
+export function useMachines() {
     return useQuery({
         queryKey: ["machines"],
         queryFn: fetchMachines,
