@@ -157,6 +157,5 @@ export function useMachineUse(setStatus: (text: string, type: "error" | "success
                 setStatus(`Failed to use machine: ${error.message}`, 'error');
             }
         },
-        
     });
 }

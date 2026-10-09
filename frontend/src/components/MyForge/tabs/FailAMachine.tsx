@@ -1,4 +1,4 @@
-import React, { useEffect, useState, FormEvent } from "react";
+import React, { useEffect, useState, FormEvent, useMemo } from "react";
 import { FormIcon } from "src/components/Forms/Form";
 import { Machine } from "src/interfaces";
 
@@ -19,10 +19,13 @@ export const FailAMachineForm: React.FC = () => {
 
     const failMachineMutation = useMachineFail();
 
-    const [inProgress, setInProgress] = useState<Record<string, { usage_start?: string; usage_duration?: number }>>({});
-    useEffect(() => {
-        setInProgress(Object.fromEntries(machines.filter((m: any) => m.in_use).map((m: any) => [m.id, m])));
-    }, [machines]);
+    const inProgress = useMemo(() =>
+        Object.fromEntries(machines
+            .filter((m: any) => m.in_use)
+            .map((m: any) => [m.id, m])
+        ),
+        [machines]
+    )
 
     // The machines the backend would accept a failure for: the ones running a
     // print that has not already been failed. Asking the backend keeps this
