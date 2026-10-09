@@ -1,14 +1,15 @@
 import React, { useEffect, useState, FormEvent } from "react";
-import { OmniAPI } from "src/apis/OmniAPI";
 import { FormIcon } from "src/components/Forms/Form";
 import { Machine } from "src/interfaces";
 
 import '../../Forms/styles/Form.scss';
 import '../styles/UseAMachine.scss';
+import { useFailableMachines, useMachineFail, useMachines } from "src/hooks/useMachines";
+import Info from "src/components/Info";
 
 export const FailAMachineForm: React.FC = () => {
     
-    const [machines, setMachines] = useState<Machine[]>([]);
+    const {data: machines, error, refetch} = useMachines();
     const [selectedMachineId, setSelectedMachineId] = useState<string>("_");
     // I think this data is for the email the user gets sent? There isn't a way to pass it in the request TODO:
     const [estimatedPercentCompleted, setEstimatedPercentCompleted] = useState<number | null>(null);
@@ -16,44 +17,18 @@ export const FailAMachineForm: React.FC = () => {
     const [noticeableFaults, setNoticeableFaults] = useState<string[]>([]);
     const [isSubmitting, setIsSubmitting] = useState(false);
 
-
-    /**
-     * Load Machines
-     */
-    useEffect(() => {
-        const fetchMachines = async () => {
-            const allMachines: Machine[] = await OmniAPI.getEvery("machines");
-            setMachines(allMachines);
-        };
-
-        fetchMachines();
-    }, []);
+    const failMachineMutation = useMachineFail();
 
     const [inProgress, setInProgress] = useState<Record<string, { usage_start?: string; usage_duration?: number }>>({});
-
-    const loadInProgress = () => {
-        OmniAPI.getPublic("machinestatus").then((res: any) => {
-            const all = [...(res?.loners ?? []), ...(res?.groups ?? []).flatMap((g: any) => g.machines ?? [])];
-            setInProgress(Object.fromEntries(all.filter((m: any) => m.in_use).map((m: any) => [m.id, m])));
-        }).catch(() => setInProgress({}));
-    };
+    useEffect(() => {
+        setInProgress(Object.fromEntries(machines.filter((m: any) => m.in_use).map((m: any) => [m.id, m])));
+    }, [machines]);
 
     // The machines the backend would accept a failure for: the ones running a
     // print that has not already been failed. Asking the backend keeps this
     // list and its rule in one place, and means a machine drops off the form
     // as soon as a volunteer clears it.
-    const [failableIds, setFailableIds] = useState<Set<string>>(new Set());
-
-    const loadFailable = () => {
-        OmniAPI.getAll("failable-machines").then((ids: string[]) => {
-            setFailableIds(new Set(ids));
-        }).catch(() => setFailableIds(new Set()));
-    };
-
-    useEffect(() => {
-        loadInProgress();
-        loadFailable();
-    }, []);
+    const {data: failableIds} = useFailableMachines();
 
     const failableMachines = machines.filter((machine) => failableIds.has(machine.id));
 
@@ -137,27 +112,12 @@ export const FailAMachineForm: React.FC = () => {
             noticeable_fault: noticeableFaults.join(", "),
             percentage: estimatedPercentCompleted,  // null when unknown; email omits it
         };
-        try {
-            const response = await OmniAPI.fail(data);
-            if (response != null) {
-                console.log("Response:", response);
-                alert("An error occurred, please try again.");
-                return;
-            }
-            alert("Success, machine failure email sent");
-        } catch (error: any) {
-            console.error("Error:", error);
-            alert(error?.response?.data?.detail ?? "An error occurred, please try again.");
-            if (error?.response?.status !== 502) return;
-        } finally {
-            setIsSubmitting(false);
-            loadFailable();
-        }
-        
-        // Clear form
-        const form = document.querySelector(".usage-form") as HTMLFormElement;
-        form.reset();
-        resetFormFields();
+        failMachineMutation.mutate(data, {onSuccess: () => {
+            // Clear form
+            const form = document.querySelector(".usage-form") as HTMLFormElement;
+            form.reset();
+            resetFormFields();
+        }})
     };
 
     /**
@@ -169,6 +129,8 @@ export const FailAMachineForm: React.FC = () => {
         setPrinterErrorMessage("");
         setNoticeableFaults([]);
     };
+
+    if (error !== null) return (<Info><p>Error: {error.message}</p><button onClick={() => refetch()}>Retry</button></Info>);
     
     return (
         <div className="use-a-machine">

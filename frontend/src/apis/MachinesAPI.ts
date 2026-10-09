@@ -43,8 +43,16 @@ export async function fetchMachineStatus() {
     return transformedMachines;
 }
 
+export async function fetchFailableMachines() {
+    return await get('/failable-machines') as String[];
+}
+
 export async function clearMachine(machineId: string) {
     return await post(`/clear/${machineId}`);
+}
+
+export async function failMachine(data: Record<string, any>) {
+    return await post('/fail/', data);
 }
 
 type UseMachineArgs = {

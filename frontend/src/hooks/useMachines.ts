@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AxiosError } from "axios";
 import { useNavigate } from "react-router-dom";
-import { clearMachine, fetchMachines, fetchMachineSchema, fetchMachineStatus, useMachine } from "src/apis/MachinesAPI";
+import { clearMachine, failMachine, fetchFailableMachines, fetchMachines, fetchMachineSchema, fetchMachineStatus, useMachine } from "src/apis/MachinesAPI";
 
 export function useMachines() {
     return useQuery({
@@ -29,6 +29,14 @@ export function useMachineStatus(refetchInterval?: number) {
     });
 }
 
+export function useFailableMachines() {
+    return useQuery({
+        queryKey: ["machine", "failable"],
+        queryFn: async () => new Set(await fetchFailableMachines()),
+        initialData: new Set()
+    })
+}
+
 export function useMachineClear() {
     const queryClient = useQueryClient();
     return useMutation({
@@ -50,10 +58,27 @@ export function useMachineClear() {
                         alert(`Failed to clear machine: ${error.response?.statusText}`);
                         break;
                 }
+            } else {
+                alert(`Failed to clear machine: ${error.message}`);
             }
-            alert(`Failed to clear machine: ${error.message}`);
         }
     });
+}
+
+export function useMachineFail() {
+    const queryClient = useQueryClient();
+    const navigate = useNavigate();
+    return useMutation({
+        mutationFn: failMachine,
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ["machine", "status"] });
+            navigate('/status');
+        },
+        onError: (error) => {
+            console.error(error);
+            alert("An error occurred, please try again.");
+        }
+    })
 }
 
 export function useMachineUse(setStatus: (text: string, type: "error" | "success" | "warning" | "" ) => void) {
@@ -100,8 +125,9 @@ export function useMachineUse(setStatus: (text: string, type: "error" | "success
                         setStatus(`An error occurred. Please try again.`, 'error');
                         break;
                 }
+            } else {
+                setStatus(`Failed to use machine: ${error.message}`, 'error');
             }
-            setStatus(`Failed to use machine: ${error.message}`, 'error');
         },
         
     });
