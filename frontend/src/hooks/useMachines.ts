@@ -20,6 +20,14 @@ export function useMachineSchema(machineId?: string) {
     })
 }
 
+export function useMachineGroups() {
+    return useQuery({
+        queryKey: ["machine", "status", "groups"],
+        queryFn: fetchMachineGroups,
+        initialData: []
+    })
+}
+
 export function useMachineStatus(refetchInterval?: number) {
     return useQuery({
         queryKey: ["machine", "status"],
