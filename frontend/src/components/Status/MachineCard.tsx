@@ -60,6 +60,13 @@ export const PROGRESS_TICK_MS = 5000;
 
 export type MachineMode = 'in_use' | 'failed' | 'maintenance' | 'available';
 
+const getMode = (m: MachineProps): MachineMode => {
+    if (m.failed) return 'failed';
+    if (m.in_use) return 'in_use';
+    if (m.maintenance_mode) return 'maintenance';
+    return 'available';
+};
+
 // export default function MachineCard({ machine: machineInput, $minimized, $highlightFailed }: MachineCardProps) {
 export default function MachineCard({ machine, $minimized, $highlightFailed }: MachineCardProps) {
     const clearMachineMutation = useMachineClear();
@@ -87,12 +94,6 @@ export default function MachineCard({ machine, $minimized, $highlightFailed }: M
             clearMachineMutation.mutate(machine.id);
         }
     };
-
-    function convHM(seconds: number): string {
-        const hrs = Math.floor(seconds / 3600);
-        const mins = Math.floor((seconds % 3600) / 60);
-        return `${hrs}h ${mins}m`;
-    }
 
     const getStatusText = (in_use?: boolean, failed?: boolean, maintenance_mode?: boolean, disabled?: boolean) => {
         const statuses = [];
@@ -137,7 +138,7 @@ export default function MachineCard({ machine, $minimized, $highlightFailed }: M
                         )}
                     </>
                 )}
-                <StatusText $area="date" $minimized={$minimized} $clearable={$highlightFailed && (failed || in_use)}>EST. COMPLETION<br /> {usage_start && usage_duration ? getEndTime(usage_start, usage_duration) : 'N/A'}</StatusText>
+                <StatusText $area="date" $minimized={$minimized} $clearable={$highlightFailed && (failed || in_use)}>EST. COMPLETION<br /> {usage_start && usage_duration ? formatTime(getTimeOffset(usage_start, usage_duration)) : 'N/A'}</StatusText>
                 {$highlightFailed && (failed || in_use) && $minimized && <StyledButton onClick={handleClearClick}>Clear</StyledButton>}
        </Card>
     );
