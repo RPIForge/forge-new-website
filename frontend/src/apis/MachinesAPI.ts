@@ -49,7 +49,7 @@ export async function fetchMachineStatus() {
 }
 
 export async function fetchFailableMachines() {
-    return await get('/failable-machines') as String[];
+    return await API.get('/failable-machines') as String[];
 }
 
 export async function clearMachine(machineId: string) {
@@ -57,11 +57,11 @@ export async function clearMachine(machineId: string) {
 }
 
 export async function clearFinishedMachines() {
-    return await post('/clear-finished');
+    return await API.post('/clear-finished');
 }
 
 export async function failMachine(data: Record<string, any>) {
-    return await post('/fail/', data);
+    return await API.post('/fail/', data);
 }
 
 type UseMachineArgs = {
@@ -77,11 +77,12 @@ export async function fetchMachineTypes(offset: number, limit: number) {
     return await API.get('/machinetypes', {offset, limit}) as MachineType[];
 }
 
-export async function newEditMachineType({id, name, slots, cost} : {id?: string, name: string, slots: string[], cost: number}) {
+export async function newEditMachineType({id, name, slots, cost, reprints} : {id?: string, name: string, slots: string[], cost: number, reprints?: number}) {
     return await API.post('/machinetypes/new', {
         name,
         resource_slot_ids: slots,
-        cost_per_hour: cost.toString()
+        cost_per_hour: cost.toString(),
+        free_reprint_limit: reprints
     });
 }
 

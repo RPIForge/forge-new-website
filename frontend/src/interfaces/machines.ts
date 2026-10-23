@@ -42,6 +42,7 @@ export interface MachineType {
     cost_per_hour: number;
     resource_slot_ids: string[];
     resource_types: string[];
+    free_reprint_limit: number;
 };
 
 export interface MachineGroup {
