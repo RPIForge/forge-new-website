@@ -16,6 +16,8 @@ interface MachineSchemaResponse {
 }
 import { useMachines, useMachineSchema, useMachineUse } from "src/hooks/useMachines";
 import Info from "src/components/Info";
+import useAuth from "src/components/Auth/useAuth";
+import { UserPermission } from "src/enums";
 
 /** Database IDs specific to UsageForm Testing
  * Resource IDs:
