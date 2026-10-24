@@ -1,8 +1,8 @@
 import { API } from "./OmniAPI";
 import { AllMachinesStatusResponse, Machine, MachineGroup, MachineSchemas, MachineType } from "src/interfaces/machines";
 
-export async function fetchMachines() {
-    return await API.get("/machines") as Machine[];
+export async function fetchMachines(offset?: number, limit?: number) {
+    return await API.get("/machines", {offset, limit}) as Machine[];
 }
 
 export async function fetchMachineSchema(machineId: string) {
@@ -64,20 +64,46 @@ export async function failMachine(data: Record<string, any>) {
     return await API.post('/fail/', data);
 }
 
-type UseMachineArgs = {
+export async function useMachine({machineId, data}: {
     machineId: string,
     data: Record<string, any>,
     preview?: boolean
-}
-export async function useMachine({machineId, data}: UseMachineArgs) {
+}) {
     return await API.post(`/use/${machineId}`, data);
+}
+
+export async function newEditMachine({id, name, groupId, typeId, maintenance, disabled} : {
+    id?: string,
+    name: string,
+    groupId: string,
+    typeId: string,
+    maintenance?: boolean,
+    disabled?: boolean
+}) {
+    return await API.post(`/machines/${id ? id : 'new'}`, {
+        name,
+        group_id: groupId,
+        type_id: typeId,
+        maintenance_mode: maintenance,
+        disabled
+    });
+}
+
+export async function deleteMachine(id: string) {
+    return await API.delete(`/machines/${id}`);
 }
 
 export async function fetchMachineTypes(offset?: number, limit?: number) {
     return await API.get('/machinetypes', {offset, limit}) as MachineType[];
 }
 
-export async function newEditMachineType({id, name, slots, cost, reprints} : {id?: string, name: string, slots: string[], cost: number, reprints?: number}) {
+export async function newEditMachineType({id, name, slots, cost, reprints} : {
+    id?: string,
+    name: string,
+    slots: string[],
+    cost: number,
+    reprints?: number
+}) {
     return await API.post(`/machinetypes/${id ? id : 'new'}`, {
         name,
         resource_slot_ids: slots,
@@ -94,7 +120,11 @@ export async function fetchMachineGroups(offset?: number, limit?: number) {
     return await API.get(`/machinegroups`, {offset, limit}) as MachineGroup[];
 }
 
-export async function newEditMachineGroup({id, name, machineIds} : {id?: string, name: string, machineIds: string[]}) {
+export async function newEditMachineGroup({id, name, machineIds} : {
+    id?: string,
+    name: string,
+    machineIds: string[]
+}) {
     return await API.post(`/machinegroups/${id ? id : 'new'}`, {
         name,
         machine_ids: machineIds,
