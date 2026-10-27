@@ -101,7 +101,7 @@ export async function newEditMachineType({id, name, slots, cost, reprints} : {
     id?: string,
     name: string,
     slots: string[],
-    cost: number,
+    cost: string,
     reprints?: number
 }) {
     return await API.post(`/machinetypes/${id ? id : 'new'}`, {
