@@ -309,4 +309,33 @@ async def edit_usage(
         session.add(audit_log)
         await session.commit()
 
-        
+
+@router.delete("/usages/{usage_id}")
+async def delete_usage(
+    session: DBSession,
+    usage_id: UUID,
+    current_user: Annotated[
+        User, Depends(PermittedUserChecker({Permissions.CAN_DELETE_MACHINE_USAGES}))
+    ]
+):
+    usage = await session.scalar(
+        select(MachineUsage).where(MachineUsage.id == usage_id)
+        .options(selectinload(MachineUsage.user))
+        .options(selectinload(MachineUsage.resources_used))
+    )
+    if not usage:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Machine usage with provided ID not found",
+        )
+
+    for resource in usage.resources_used:
+        await session.delete(resource)
+    await session.delete(usage)
+
+    audit_log = AuditLog(
+        type=LogType.MACHINE_USAGE_DELETED,
+        content={"usage_cost": str(usage.cost), "target_user": usage.user.RCSID, "current_user": current_user.RCSID}
+    )
+    session.add(audit_log)
+    await session.commit()
