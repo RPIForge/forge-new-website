@@ -1,11 +1,11 @@
-import React, { useEffect, useState, FormEvent, useMemo } from "react";
+import React, { useEffect, useState, useMemo, SyntheticEvent } from "react";
 import { FormIcon } from "src/components/Forms/Form";
-import { Machine } from "src/interfaces";
 
 import '../../Forms/styles/Form.scss';
 import '../styles/UseAMachine.scss';
 import { useFailableMachines, useMachineFail, useMachines } from "src/hooks/useMachines";
 import Info from "src/components/Info";
+import { Machine } from "src/interfaces/machines";
 
 export const FailAMachineForm: React.FC = () => {
     
@@ -105,7 +105,7 @@ export const FailAMachineForm: React.FC = () => {
     /**
      * Handle Form Submission
      */
-    const handleSubmit = async (event: FormEvent) => {
+    const handleSubmit = async (event: SyntheticEvent) => {
         event.preventDefault();
         if (!confirmLooksRight()) return;
         setIsSubmitting(true);

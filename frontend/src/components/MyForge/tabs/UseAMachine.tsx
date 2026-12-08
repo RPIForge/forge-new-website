@@ -6,9 +6,6 @@ import '../../Forms/styles/Form.scss';
 import '../styles/UseAMachine.scss';
 import * as Select from '@radix-ui/react-select';
 import { ChevronDownIcon } from '@radix-ui/react-icons';
-import { AxiosError } from "axios";
-import useAuth from "src/components/Auth/useAuth";
-import { UserPermission } from "src/enums";
 
 
 interface MachineSchemaResponse {

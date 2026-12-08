@@ -3,21 +3,7 @@ import styled from 'styled-components';
 import { Card, MachineName, BigCardAttribute, BigCardText, BigCardInfo, StatusText} from './StatusComponents';
 import { useSelectedMachine } from './SelectedMachineContext';
 import { useMachineClear } from 'src/hooks/useMachines';
-
-export const getEndTime = (usage_start: Date, usage_duration: number) => {
-    const start = usage_start; 
-    const end = new Date(start.getTime() + usage_duration * 1000);
-    return end.toLocaleString('en-US', { month: 'long', day: 'numeric', hour: 'numeric', minute: 'numeric', hour12: true });
-}
-
-export const getProgress = (usage_start: Date | undefined, usage_duration: number | undefined) => {
-    if (!usage_start || !usage_duration) return 0;
-    const start = usage_start; 
-    const end = new Date(start.getTime() + usage_duration * 1000);
-    const now = new Date();
-    const progress = (now.getTime() - start.getTime()) / (end.getTime() - start.getTime());
-    return Math.min(100, Math.max(0, progress * 100));
-}
+import { convHM, formatTime, getProgress, getTimeOffset } from 'src/utils/time';
 
 export interface MachineProps {
     id: string;    
