@@ -167,7 +167,7 @@ export const SECTIONS: FaqSectionDef[] = [
             },
             {
                 title: "What are the build sizes of the printers?",
-                content: "A Prusa Mini is 7x7x7 inches, an i3 or i4 is 9x8x8, and an XL is 14x14x14 inches.",
+                content: "Build sizes are width × depth × height. Prusa MINI: 7.1 × 7.1 × 7.1 in (180 × 180 × 180 mm). Prusa MK4S: 9.8 × 8.3 × 8.7 in (250 × 210 × 220 mm). Prusa CORE One L+: 11.8 × 11.8 × 13 in (300 × 300 × 330 mm). Prusa XL: 14.2 × 14.2 × 14.2 in (360 × 360 × 360 mm).",
             },
         ],
     },

@@ -161,7 +161,8 @@ export const DynamicMachineForm: React.FC = () => {
             if (value.own && !slot.allow_own_material) {
                 return `${slot.display_name} does not allow personal material.`;
             }
-            if (!slot.allow_empty && amount === 0 && !value.own) {
+            // Personal material still has to be logged, so it doesn't skip this check
+            if (!slot.allow_empty && amount === 0) {
                 return `Please enter an amount greater than 0 for ${slot.display_name}.`;
             }
             if ((!slot.allow_empty || amount > 0 || value.own || value.resource_id) &&
@@ -437,6 +438,12 @@ export const DynamicMachineForm: React.FC = () => {
                                 checked={formData.policy}
                                 onChange={(checked) => setFormData((prev) => ({ ...prev, policy: checked }))}
                             />
+                            <p className="usage-card__policy-note">
+                                The policy is the Forge's{' '}
+                                <a href="/faq/etiquette" target="_blank" rel="noopener noreferrer">Do's and Don'ts<span className="visually-hidden"> (opens in new tab)</span></a>
+                                {' '}and{' '}
+                                <a href="/faq/materials" target="_blank" rel="noopener noreferrer">material rules<span className="visually-hidden"> (opens in new tab)</span></a>.
+                            </p>
                             <AdminCheck
                                 id="reprint"
                                 label="Is this a reprint?"

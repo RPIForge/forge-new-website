@@ -469,6 +469,11 @@ $divider: #e2e8f0;
     letter-spacing: 1.68px;
 }
 
+// The heading already has its own divider, so rows start right under it.
+.mat-section .material-card__rows {
+    margin: 0;
+}
+
 .mat-section .material-card__row {
     min-height: 0;
     padding: 10px var(--space-6);
