@@ -1,0 +1,63 @@
+# Deploys master to the Azure VM (beta.rpiforge.dev) after every push/merge.
+# Can also be run by hand from the Actions tab.
+#
+# Repository secrets needed (Settings > Secrets and variables > Actions):
+#   VM_HOST          VM hostname or IP
+#   VM_USER          SSH user on the VM (must be able to run docker / docker-compose)
+#   VM_SSH_KEY       private key whose public half is in that user's ~/.ssh/authorized_keys
+#   VM_KNOWN_HOSTS   output of `ssh-keyscan <VM_HOST>`, so the runner can verify the VM
+#   VM_APP_DIR       path of this repo's checkout on the VM, e.g. /home/forge/forge-new-website
+
+name: Deploy
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+# Never run two deploys at once; a newer push waits for the running one.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Set up SSH
+        env:
+          VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+          VM_KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$VM_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      - name: Deploy on VM
+        env:
+          VM_HOST: ${{ secrets.VM_HOST }}
+          VM_USER: ${{ secrets.VM_USER }}
+          VM_APP_DIR: ${{ secrets.VM_APP_DIR }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes -o BatchMode=yes \
+            "$VM_USER@$VM_HOST" \
+            "set -e; cd '$VM_APP_DIR'; git fetch origin master; git checkout -f -B master origin/master; bash deploy/deploy.sh master"
+          # The checkout is updated before running deploy.sh so the newest
+          # version of the script always runs (and the first deploy works
+          # before deploy.sh exists on the VM).
+
+      - name: Check the site responds
+        run: |
+          for i in $(seq 1 12); do
+            if curl -fsS -o /dev/null https://beta.rpiforge.dev/; then
+              echo "Site is up"; exit 0
+            fi
+            sleep 10
+          done
+          echo "Site did not respond after deploy" >&2
+          exit 1
