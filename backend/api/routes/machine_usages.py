@@ -2,20 +2,29 @@
 
 from typing import Annotated, Literal
 from uuid import UUID
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import exists, func, select
-from sqlalchemy.orm import InstrumentedAttribute, contains_eager, joinedload
+from sqlalchemy.orm import InstrumentedAttribute, contains_eager, joinedload, selectinload
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.sql import text
 
+from models.audit_log import AuditLog
 from models.machine import Machine
 from models.machine_hourly_session import MachineHourlySession
 from models.machine_type import MachineType
 from models.machine_usage import MachineUsage
 from models.semester import Semester
 from models.state import State
+from models.resource_usage_quantity import ResourceUsageQuantity
 from schemas.responses import ActiveHourlyResponse, UsageResponse
+from schemas.requests import MachineUsageRequest
+
+from .use_a_machine import price_usage
+from ..free_reprint import ALREADY_CLAIMED
 
 from ..deps import DBSession, Limit, Offset, PermittedUserChecker
 from models.user import User
+from schemas.enums import Permissions, LogType
 
 router = APIRouter()
 
@@ -180,3 +189,153 @@ async def get_my_current_usages(
         )
         for hourly, name in hourly_sessions
     ]
+
+@router.get("/usages/{user_id}")
+async def get_usages(
+    session: DBSession,
+    current_user: Annotated[User, Depends(PermittedUserChecker({Permissions.CAN_SEE_MACHINE_USAGES}))],
+    user_id: UUID,
+    limit: Limit = 20,
+    offset: Offset = 0,
+    order_by: Literal[
+        "time_started",
+        "cost",
+        "name",
+    ] = "time_started",
+    descending: bool = False,
+    semester_id: UUID | None = None,
+    unassigned: bool = False,
+):
+    attr_key_map: dict[str, InstrumentedAttribute] = {
+        "time_started": MachineUsage.time_started,
+        "duration": MachineUsage.duration_seconds,
+        "cost": MachineUsage.cost,
+        "name": Machine.name,
+    }
+    order_determinant = attr_key_map[order_by]
+    if descending:
+        order_determinant = order_determinant.desc()
+
+    query = (
+        select(MachineUsage)
+            .join(MachineUsage.machine)
+            .options(contains_eager(MachineUsage.machine).joinedload(Machine.type))
+            .options(joinedload(MachineUsage.semester))
+            .where(MachineUsage.user_id == user_id)
+            .order_by(order_determinant, MachineUsage.id)
+            .offset(offset)
+            .fetch(limit)
+    )
+    if semester_id is not None:
+        query = query.where(MachineUsage.semester_id == semester_id)
+    elif unassigned:
+        query = query.where(MachineUsage.semester_id.is_(None))
+    machine_usages = (await session.scalars(query)).all()
+
+    return [
+        UsageResponse(
+            machine_name=usage.machine.name,
+            machine_type_name=usage.machine.type.name if usage.machine.type else None,
+            semester=f"{usage.semester.semester_type.name.title()} {usage.semester.calendar_year}" if usage.semester else None,
+            time_started=usage.time_started,
+            duration=usage.duration_seconds,
+            cost=usage.cost,
+            failed=usage.failed,
+            failed_at=usage.failed_at,
+            is_reprint=usage.is_reprint,
+        )
+        for usage in machine_usages
+    ]
+
+@router.post("/edit/{usage_id}")
+async def edit_usage(
+    session: DBSession,
+    usage_id: UUID,
+    request: MachineUsageRequest,
+    current_user: Annotated[
+        User, Depends(PermittedUserChecker({Permissions.CAN_EDIT_MACHINE_USAGES}))
+    ]
+):
+    usage = await session.scalar(
+        select(MachineUsage).where(MachineUsage.id == usage_id)
+        .options(selectinload(MachineUsage.user))
+        .options(selectinload(MachineUsage.resources_used))
+    )
+    if not usage:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Machine usage with provided ID not found",
+        )
+
+    needsLog = False
+    logContent = dict()
+    logContent["target_user"] = usage.user.RCSID
+    logContent["current_user"] = current_user.RCSID
+
+    priced = await price_usage(usage.machine_id, request, session, current_user, lock_machine=True)
+    if usage.resources_used != priced.quantities:
+        for resource in usage.resources_used:
+            await session.delete(resource)
+        usage.resources_used = priced.quantities
+    if usage.cost != priced.total_cost:
+        logContent["old_price"] = str(usage.cost)
+        logContent["new_price"] = str(priced.total_cost)
+        needsLog = True
+        usage.cost = priced.total_cost
+    usage.reprint_of = priced.reprint_of
+
+    session.add(usage)
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        if usage.reprint_of is None:
+            raise
+        # The unique constraint on reprint_of_id caught a free reprint granted
+        # against a failure another submission claimed between the pick and
+        # this commit. Nothing was written, and submitting again takes the
+        # next failure.
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=ALREADY_CLAIMED,
+        )
+    await session.refresh(usage)
+
+    if needsLog:
+        audit_log = AuditLog(
+            type=LogType.MACHINE_USAGE_EDITED,
+            content=logContent,
+        )
+        session.add(audit_log)
+        await session.commit()
+
+
+@router.delete("/usages/{usage_id}")
+async def delete_usage(
+    session: DBSession,
+    usage_id: UUID,
+    current_user: Annotated[
+        User, Depends(PermittedUserChecker({Permissions.CAN_DELETE_MACHINE_USAGES}))
+    ]
+):
+    usage = await session.scalar(
+        select(MachineUsage).where(MachineUsage.id == usage_id)
+        .options(selectinload(MachineUsage.user))
+        .options(selectinload(MachineUsage.resources_used))
+    )
+    if not usage:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Machine usage with provided ID not found",
+        )
+
+    for resource in usage.resources_used:
+        await session.delete(resource)
+    await session.delete(usage)
+
+    audit_log = AuditLog(
+        type=LogType.MACHINE_USAGE_DELETED,
+        content={"usage_cost": str(usage.cost), "target_user": usage.user.RCSID, "current_user": current_user.RCSID}
+    )
+    session.add(audit_log)
+    await session.commit()
