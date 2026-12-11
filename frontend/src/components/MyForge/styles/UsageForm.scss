@@ -203,6 +203,21 @@
         gap: 12px;
     }
 }
+.usage-card .usage-card__policy-note {
+    align-self: stretch;
+    margin: calc(-1 * var(--space-1)) 0 var(--space-2);
+    // Line up with the checkbox label text above
+    padding-left: 55px;
+    color: var(--color-navy-mid);
+    font-size: var(--text-base);
+    text-align: left;
+
+    a {
+        color: var(--color-navy);
+        font-weight: 700;
+        text-decoration: underline;
+    }
+}
 .usage-card .reprint-note {
     margin: 0 0 var(--space-2);
     color: var(--color-navy-mid);

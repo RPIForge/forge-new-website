@@ -271,6 +271,32 @@ const SubmitBtn = styled.button`
     }
 `;
 
+// ── Fault presets ─────────────────────────────────────────────────────────────
+
+// Machine types are named freely by Eboard, so match on keywords in the name.
+// Anything unrecognised is treated as a filament (FFF) printer.
+const FAULT_PRESETS: { match: RegExp; faults: string[] }[] = [
+    {
+        match: /resin|sla|form ?\d|elegoo|saturn|mars/i,
+        faults: ["Print Stuck to FEP / Not on Build Plate", "Layer Separation", "Supports Failed", "Resin Tank Issue"],
+    },
+    {
+        match: /laser|glowforge|epilog/i,
+        faults: ["Didn't Cut Through", "Cut Misaligned", "Material Moved or Warped", "Flare-up / Fire"],
+    },
+    {
+        match: /sticker|vinyl|cricut|cameo|roland/i,
+        faults: ["Material Jammed", "Cut Misaligned", "Didn't Cut Through", "Print / Ink Problem"],
+    },
+];
+
+const FFF_FAULTS = ["Layer Shift", "Filament Jam", "Lack of Bed Adhesion"];
+
+export const faultsForMachineType = (typeName?: string | null): string[] => {
+    const preset = typeName ? FAULT_PRESETS.find(({ match }) => match.test(typeName)) : undefined;
+    return [...(preset?.faults ?? FFF_FAULTS), "Other"];
+};
+
 // ═════════════════════════════════════════════════════════════════════════════
 // Component
 // ═════════════════════════════════════════════════════════════════════════════
@@ -366,6 +392,9 @@ export const FailAMachineForm: React.FC = () => {
             return;
         }
         setSelectedMachineId(id);
+        // Each kind of machine has its own fault list, so earlier picks may not apply
+        setNoticeableFaults([]);
+        setOtherFaultDescription("");
     };
 
     /**
@@ -440,7 +469,8 @@ export const FailAMachineForm: React.FC = () => {
         setOtherFaultDescription("");
     };
     
-    const FAULTS = ["Layer Shift", "Filament Jam", "Lack of Bed Adhesion", "Other"];
+    const selectedMachine = machines.find((machine) => machine.id === selectedMachineId);
+    const FAULTS = faultsForMachineType(selectedMachine?.type_name ?? selectedMachine?.type);
 
     return (
         <PageWrapper>
