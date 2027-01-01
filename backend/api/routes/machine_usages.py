@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import exists, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute, contains_eager, joinedload, selectinload
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.sql import text
@@ -28,25 +29,35 @@ from schemas.enums import Permissions, LogType
 
 router = APIRouter()
 
-@router.get("/usages/me")
-async def get_my_usages(
-    session: DBSession,
-    current_user: Annotated[
-        User, Depends(PermittedUserChecker(set()))
-    ],
-    limit: Limit = 20,
-    offset: Offset = 0,
-    order_by: Literal[
-        "time_started",
-        "cost",
-        "name",
-    ] = "time_started",
-    descending: bool = False,
-    semester_id: UUID | None = None,
-    unassigned: bool = False,
-):
-    """Fetch machine usage records for current user."""
+UsageOrder = Literal["time_started", "cost", "name"]
 
+
+def to_usage_response(usage: MachineUsage) -> UsageResponse:
+    """Needs the usage's machine, machine type and semester already loaded."""
+    return UsageResponse(
+        machine_name=usage.machine.name,
+        machine_type_name=usage.machine.type.name if usage.machine.type else None,
+        semester=f"{usage.semester.semester_type.name.title()} {usage.semester.calendar_year}" if usage.semester else None,
+        time_started=usage.time_started,
+        duration=usage.duration_seconds,
+        cost=usage.cost,
+        failed=usage.failed,
+        failed_at=usage.failed_at,
+        is_reprint=usage.is_reprint,
+    )
+
+
+async def fetch_usages(
+    session: AsyncSession,
+    user_id: UUID,
+    limit: int,
+    offset: int,
+    order_by: UsageOrder,
+    descending: bool,
+    semester_id: UUID | None,
+    unassigned: bool,
+) -> list[UsageResponse]:
+    """One page of a user's usages, optionally limited to a semester or to none."""
     attr_key_map: dict[str, InstrumentedAttribute] = {
         "time_started": MachineUsage.time_started,
         "duration": MachineUsage.duration_seconds,
@@ -62,7 +73,7 @@ async def get_my_usages(
             .join(MachineUsage.machine)
             .options(contains_eager(MachineUsage.machine).joinedload(Machine.type))
             .options(joinedload(MachineUsage.semester))
-            .where(MachineUsage.user_id == current_user.id)
+            .where(MachineUsage.user_id == user_id)
             .order_by(order_determinant, MachineUsage.id)
             .offset(offset)
             .fetch(limit)
@@ -73,20 +84,27 @@ async def get_my_usages(
         query = query.where(MachineUsage.semester_id.is_(None))
     machine_usages = (await session.scalars(query)).all()
 
-    return [
-        UsageResponse(
-            machine_name=usage.machine.name,
-            machine_type_name=usage.machine.type.name if usage.machine.type else None,
-            semester=f"{usage.semester.semester_type.name.title()} {usage.semester.calendar_year}" if usage.semester else None,
-            time_started=usage.time_started,
-            duration=usage.duration_seconds,
-            cost=usage.cost,
-            failed=usage.failed,
-            failed_at=usage.failed_at,
-            is_reprint=usage.is_reprint,
-        )
-        for usage in machine_usages
-    ]
+    return [to_usage_response(usage) for usage in machine_usages]
+
+
+@router.get("/usages/me")
+async def get_my_usages(
+    session: DBSession,
+    current_user: Annotated[
+        User, Depends(PermittedUserChecker(set()))
+    ],
+    limit: Limit = 20,
+    offset: Offset = 0,
+    order_by: UsageOrder = "time_started",
+    descending: bool = False,
+    semester_id: UUID | None = None,
+    unassigned: bool = False,
+):
+    """Fetch machine usage records for current user."""
+
+    return await fetch_usages(
+        session, current_user.id, limit, offset, order_by, descending, semester_id, unassigned
+    )
 
 
 @router.get("/usages/me/summary")
@@ -170,17 +188,7 @@ async def get_my_current_usages(
     )).all()
 
     return [
-        UsageResponse(
-            machine_name=usage.machine.name,
-            machine_type_name=usage.machine.type.name if usage.machine.type else None,
-            semester=f"{usage.semester.semester_type.name.title()} {usage.semester.calendar_year}" if usage.semester else None,
-            time_started=usage.time_started,
-            duration=usage.duration_seconds,
-            cost=usage.cost,
-            failed=usage.failed,
-            failed_at=usage.failed_at,
-            is_reprint=usage.is_reprint,
-        )
+        to_usage_response(usage)
         for usage in machine_usages
     ] + [
         ActiveHourlyResponse(
@@ -197,55 +205,14 @@ async def get_usages(
     user_id: UUID,
     limit: Limit = 20,
     offset: Offset = 0,
-    order_by: Literal[
-        "time_started",
-        "cost",
-        "name",
-    ] = "time_started",
+    order_by: UsageOrder = "time_started",
     descending: bool = False,
     semester_id: UUID | None = None,
     unassigned: bool = False,
 ):
-    attr_key_map: dict[str, InstrumentedAttribute] = {
-        "time_started": MachineUsage.time_started,
-        "duration": MachineUsage.duration_seconds,
-        "cost": MachineUsage.cost,
-        "name": Machine.name,
-    }
-    order_determinant = attr_key_map[order_by]
-    if descending:
-        order_determinant = order_determinant.desc()
-
-    query = (
-        select(MachineUsage)
-            .join(MachineUsage.machine)
-            .options(contains_eager(MachineUsage.machine).joinedload(Machine.type))
-            .options(joinedload(MachineUsage.semester))
-            .where(MachineUsage.user_id == user_id)
-            .order_by(order_determinant, MachineUsage.id)
-            .offset(offset)
-            .fetch(limit)
+    return await fetch_usages(
+        session, user_id, limit, offset, order_by, descending, semester_id, unassigned
     )
-    if semester_id is not None:
-        query = query.where(MachineUsage.semester_id == semester_id)
-    elif unassigned:
-        query = query.where(MachineUsage.semester_id.is_(None))
-    machine_usages = (await session.scalars(query)).all()
-
-    return [
-        UsageResponse(
-            machine_name=usage.machine.name,
-            machine_type_name=usage.machine.type.name if usage.machine.type else None,
-            semester=f"{usage.semester.semester_type.name.title()} {usage.semester.calendar_year}" if usage.semester else None,
-            time_started=usage.time_started,
-            duration=usage.duration_seconds,
-            cost=usage.cost,
-            failed=usage.failed,
-            failed_at=usage.failed_at,
-            is_reprint=usage.is_reprint,
-        )
-        for usage in machine_usages
-    ]
 
 @router.post("/edit/{usage_id}")
 async def edit_usage(
