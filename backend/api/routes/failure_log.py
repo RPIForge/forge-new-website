@@ -17,6 +17,25 @@ from schemas.responses import UsageFailureResponse
 
 router = APIRouter()
 
+
+def parse_faults(noticeable_fault: str | None) -> list[str]:
+    """Split the fail form's comma-joined faults back into a list.
+
+    "Other: ..." is free text that may hold commas of its own, so everything
+    from it onwards is kept as one fault.
+    """
+    faults: list[str] = []
+    parts = (noticeable_fault or "").split(",")
+    for index, part in enumerate(parts):
+        fault = part.strip()
+        if fault.startswith("Other:"):
+            faults.append(",".join(parts[index:]).strip())
+            break
+        if fault:
+            faults.append(fault)
+    return faults
+
+
 @router.get("/failures")
 async def get_failures(
     session: DBSession,
@@ -57,7 +76,9 @@ async def get_failures(
             .where(MachineUsage.failed)
             .options(selectinload(MachineUsage.user))
             .options(selectinload(MachineUsage.machine))
-            .order_by(order_determinant)
+            # failed_at is nullable, and Postgres sorts NULLs first when
+            # descending. The id breaks ties so that pages do not overlap.
+            .order_by(order_determinant.nullslast(), MachineUsage.id)
             .offset(offset)
             .fetch(limit)
         )
@@ -77,22 +98,20 @@ async def get_failures(
     responses = []
 
     for failure in failures:
-        current_response = UsageFailureResponse(
+        log = logs.get(str(failure.id))
+        # Logs written before the fail form collected details lack these keys.
+        content = log.content if log else {}
+        percentage = content.get("percentage")
+
+        responses.append(UsageFailureResponse(
             user_rcsid=failure.user.RCSID,
             machine=failure.machine.name,
             usage_id=failure.id,
             failed_at=failure.failed_at,
             time_started=failure.time_started,
-            failure_percentage=None,
-            error_message=None,
-            noticeable_faults=[]
-        )
-
-        if logs.get(str(failure.id)):
-            log = logs.get(str(failure.id))
-            current_response.failure_percentage = log.content["percentage"]
-            current_response.error_message = log.content["error_message"]
-            current_response.noticeable_faults = log.content["noticeable_fault"].split(",")
-        responses.append(current_response)
+            failure_percentage=float(percentage) if percentage is not None else None,
+            error_message=content.get("error_message"),
+            noticeable_faults=parse_faults(content.get("noticeable_fault")),
+        ))
 
     return responses

@@ -260,7 +260,7 @@ class UsageFailureResponse(BaseResponse):
     user_rcsid: str
     machine: str
     usage_id: UUID4
-    failure_percentage: int | None
+    failure_percentage: float | None
     error_message: Optional[str] = None
     noticeable_faults: list[str]
     failed_at: Optional[datetime] = None
