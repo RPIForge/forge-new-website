@@ -3,12 +3,13 @@
 from typing import Annotated, Literal
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import and_, select
+from sqlalchemy import and_, exists, select
 from sqlalchemy.orm import InstrumentedAttribute
 
 from models.audit_log import AuditLog
 from models.resource import Resource
 from models.resource_slot import ResourceSlot, ResourceSlotAssociation
+from models.resource_usage_quantity import ResourceUsageQuantity
 from schemas.requests import ResourceCreateRequest, ResourceEditRequest
 from schemas.responses import (
     AuditLogModel,
@@ -206,6 +207,13 @@ async def delete_resource(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"One or more resource slots is using this resource: {slotWith.display_name})"
+        )
+
+    # Deleting it would delete it from every usage it was used for as well.
+    if await session.scalar(select(exists().where(ResourceUsageQuantity.resource_id == resource_id))):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Past usages were charged for this resource, so it can't be deleted. Remove it from its slots to stop offering it.",
         )
 
     await session.delete(resource)

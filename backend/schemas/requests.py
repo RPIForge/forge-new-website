@@ -146,6 +146,15 @@ class MachineUsageRequest(BaseRequest):
     is_reprint: bool = False
 
 
+class MachineUsageEditRequest(MachineUsageRequest):
+    # Material the usage already holds may be sent under any key, such as its
+    # own resource ID, when the slot it came from is no longer on the machine.
+
+    # Zero only for a usage recorded without a duration, which is how one
+    # billed by material is logged.
+    duration_seconds: int = Field(ge=0, le=604_800)
+
+
 class HourlyUsageRequest(BaseRequest):
     duration_seconds: BookedDuration | None = None
     usage_id: UUID4

@@ -886,3 +886,34 @@ async def test_a_preview_quotes_the_same_cost_that_gets_charged(
     assert quote.status_code == codes.OK, quote.text
     assert logged.status_code == codes.OK, logged.text
     assert quote.json()["cost"] == logged.json()["cost"]
+
+
+async def test_free_reprints_alternate_with_paid_prints(
+    client: AsyncClient, default_user_headers, forge_over_http
+):
+    """Each paid print that fails earns one free reprint, and no more.
+
+    So a print that keeps failing goes paid, free, paid, free.
+    """
+    forge = forge_over_http
+    machine_id = await make_machine(client, default_user_headers, forge, LIMIT)
+
+    free = []
+    for attempt in range(4):
+        logged = await log_usage(
+            client, default_user_headers, machine_id, forge["slot_id"],
+            forge["resource_id"], 50, is_reprint=attempt > 0,
+        )
+        assert logged.status_code == codes.OK, logged.text
+        free.append(logged.json()["free_reprint"])
+
+        failed = await client.post(
+            "/fail",
+            headers=default_user_headers,
+            json={"machine_id": machine_id, "error_message": "", "noticeable_fault": ""},
+        )
+        assert failed.status_code == codes.OK, failed.text
+        cleared = await client.post(f"/clear/{machine_id}", headers=default_user_headers)
+        assert cleared.status_code == codes.OK, cleared.text
+
+    assert free == [False, True, False, True]

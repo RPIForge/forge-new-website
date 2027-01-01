@@ -65,6 +65,9 @@ class MachineUsage(Base):
     )
 
     cost: Mapped[Decimal] = mapped_column(DECIMAL(precision=10, scale=5))
+    # What an hour of machine time cost when this was logged, and zero when
+    # time was not billed. NULL on usages from before it was recorded.
+    hourly_rate: Mapped[Optional[Decimal]] = mapped_column(DECIMAL(precision=10, scale=5))
 
     resources_used: Mapped[list["ResourceUsageQuantity"]] = relationship(
         back_populates="machine_usage", cascade="all, delete"

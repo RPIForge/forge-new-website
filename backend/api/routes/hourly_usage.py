@@ -20,7 +20,7 @@ from schemas.enums import LogType, Permissions
 from schemas.requests import HourlyUsageRequest
 from schemas.responses import MachineUsageResult
 from ..deps import DBSession, PermittedUserChecker
-from ..resource_pricing import price_resources
+from ..resource_pricing import MAX_COST, price_resources
 from ..utils import resolve_role_permissions
 
 router = APIRouter(prefix="/use/{machine_id}/hourly")
@@ -135,13 +135,14 @@ async def record_hourly_usage(
             raise HTTPException(422, "Enter the actual time used for this machine.")
         cost = round(rate * Decimal(request.duration_seconds) / Decimal(3600), 2)
 
-    if cost >= 100_000:
+    if cost >= MAX_COST:
         raise HTTPException(422, "This usage exceeds the maximum charge.")
     if finish:
         await session.delete(active)
     session.add(MachineUsage(
         id=request.usage_id, machine_id=machine.id, user_id=user.id, semester_id=semester_id,
         time_started=started_at, duration_seconds=request.duration_seconds or 0, cost=cost,
+        hourly_rate=Decimal(0) if material_billing else rate,
         resources_used=resources,
     ))
     session.add(AuditLog(type=LogType.MACHINE_USED, content={

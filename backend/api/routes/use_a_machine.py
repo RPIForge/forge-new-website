@@ -19,7 +19,7 @@ from schemas.requests import MachineUsageRequest
 
 from ..deps import DBSession, PermittedUserChecker
 from ..free_reprint import ALREADY_CLAIMED, TOLERANCE, claim_free_reprint
-from ..resource_pricing import price_resources
+from ..resource_pricing import MAX_COST, materials_lost, price_resources, price_time, reprice_time, was_free
 from models.user import User
 from schemas.enums import LogType, Permissions
 
@@ -141,21 +141,46 @@ async def price_request(
     Only the price: whether the machine may be used right now is price_usage's
     question, and does not arise when correcting a usage already logged.
     member_id is whoever the usage belongs to, who need not be the person
-    editing it.
+    editing it. A price change applies to prints from then on, so a usage
+    being edited keeps the prices it was charged at.
     """
-    resource_usage_quantities, total_cost = price_resources(machine.type.resource_slots, request.resource_usages)
-    total_cost += round(
-        Decimal(request.duration_seconds / 3600) * (machine.type.cost_per_hour), 2
+    resource_usage_quantities, total_cost = price_resources(
+        machine.type.resource_slots,
+        request.resource_usages,
+        None if editing is None else editing.resources_used,
     )
+    rate, seconds = machine.type.cost_per_hour, request.duration_seconds
+    total_cost += price_time(rate, seconds) if editing is None else reprice_time(editing, rate, seconds)
+    if editing is not None and editing.duration_seconds == 0:
+        # Billed by material in an open session, which is charged to the cent.
+        total_cost = round(total_cost, 2)
 
     reprint_of = None
     reprint_note = None
+    free = False
     if request.is_reprint:
-        reprint_of, reprint_note = await claim_free_reprint(
-            session, member_id, machine, resource_usage_quantities, editing
+        if editing is not None and editing.reprint_of_id is None and was_free(editing, rate):
+            # Given free before claims were recorded, so there is no failure
+            # to check it against, and it stays free.
+            free = True
+        else:
+            reprint_of, reprint_note = await claim_free_reprint(
+                session, member_id, machine, resource_usage_quantities, editing
+            )
+            free = reprint_of is not None
+
+    if free:
+        total_cost = Decimal(0)
+    elif editing is not None and materials_lost(editing, rate):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="What this usage was charged for is no longer fully on record, so its cost can't be worked out again.",
         )
-        if reprint_of is not None:
-            total_cost = 0
+    elif total_cost >= MAX_COST:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="This usage exceeds the maximum charge.",
+        )
 
     return resource_usage_quantities, total_cost, reprint_of, reprint_note
 
@@ -324,6 +349,7 @@ async def use_a_machine(
         user=current_user,
         duration_seconds=request.duration_seconds,
         cost=total_cost,
+        hourly_rate=machine.type.cost_per_hour,
         is_reprint=request.is_reprint,
         reprint_of=reprint_of,
         resources_used=resource_usage_quantities,
