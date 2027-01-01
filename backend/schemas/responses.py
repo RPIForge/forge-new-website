@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Optional, Union
 from decimal import Decimal, ROUND_HALF_UP
 from pydantic import BaseModel, ConfigDict, UUID4, Field, field_validator
 from .enums import GenderStatsType, LogType, PronounType, SemesterType
@@ -261,10 +261,10 @@ class UsageFailureResponse(BaseResponse):
     machine: str
     usage_id: UUID4
     failure_percentage: int | None
-    error_message: Optional[str]
+    error_message: Optional[str] = None
     noticeable_faults: list[str]
-    failed_at: Optional[datetime]
-    time_started: Optional[datetime]
+    failed_at: Optional[datetime] = None
+    time_started: Optional[datetime] = None
 
 
 class UsageResponse(BaseResponse):
