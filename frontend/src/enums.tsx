@@ -49,6 +49,10 @@ export enum UserPermission {
     CAN_EDIT_MACHINES = "canEditMachines",
     CAN_DELETE_MACHINES = "canDeleteMachines",
 
+    CAN_SEE_MACHINE_USAGES = "canSeeMachineUsages",
+    CAN_EDIT_MACHINE_USAGES = "canEditMachineUsages",
+    CAN_DELETE_MACHINE_USAGES = "canDeleteMachineUsages",
+
     //  For generating charge sheets
     CAN_GET_CHARGES = "canGetCharges",
 

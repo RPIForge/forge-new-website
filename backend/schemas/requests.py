@@ -146,6 +146,13 @@ class MachineUsageRequest(BaseRequest):
     is_reprint: bool = False
 
 
+class MachineUsageEditRequest(BaseRequest):
+    # Anything left out stays as it was logged.
+    resource_usages: dict[UUID4, ResourceUsage] | None = None
+    duration_seconds: BookedDuration | None = None
+    is_reprint: bool | None = None
+
+
 class HourlyUsageRequest(BaseRequest):
     duration_seconds: BookedDuration | None = None
     usage_id: UUID4

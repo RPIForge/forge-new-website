@@ -279,6 +279,22 @@ class UsageResponse(BaseResponse):
     is_reprint: bool = False
 
 
+class UsageMaterial(BaseResponse):
+    resource_id: UUID4
+    name: str
+    units: str
+    amount: Decimal
+    is_own_material: bool
+
+
+class UsageDetailsResponse(UsageResponse):
+    """A usage with what it takes to edit or delete it."""
+
+    id: UUID4
+    machine_id: UUID4
+    materials: list[UsageMaterial]
+
+
 class ActiveHourlyResponse(UsageResponse):
     hourly_active: bool = True
     machine_id: UUID4

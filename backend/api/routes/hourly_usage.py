@@ -142,6 +142,7 @@ async def record_hourly_usage(
     session.add(MachineUsage(
         id=request.usage_id, machine_id=machine.id, user_id=user.id, semester_id=semester_id,
         time_started=started_at, duration_seconds=request.duration_seconds or 0, cost=cost,
+        hourly_rate=Decimal(0) if material_billing else rate,
         resources_used=resources,
     ))
     session.add(AuditLog(type=LogType.MACHINE_USED, content={

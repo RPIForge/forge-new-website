@@ -303,6 +303,7 @@ async def use_a_machine(
         user=current_user,
         duration_seconds=request.duration_seconds,
         cost=total_cost,
+        hourly_rate=machine.type.cost_per_hour,
         is_reprint=request.is_reprint,
         reprint_of=reprint_of,
         resources_used=resource_usage_quantities,

@@ -44,7 +44,7 @@ judgement the member could not have made from the form.
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.orm import selectinload
 
 from models.machine import Machine
@@ -158,12 +158,16 @@ async def claim_free_reprint(
     user_id: UUID,
     machine: Machine,
     quantities: list[ResourceUsageQuantity],
+    editing: MachineUsage | None = None,
 ) -> tuple[MachineUsage | None, str | None]:
     """Decide whether this reprint is free, and against which failed print.
 
     Returns (the failure being claimed, None) when the reprint is free, or
     (None, reason) when it is charged. The reason names the actual numbers, so
     the form can explain the charge instead of applying it silently.
+
+    editing is the usage being corrected, when this is not a new print. It can
+    only be a reprint of something that ran before it.
     """
     limit = machine.type.free_reprint_limit
     if limit is None:
@@ -182,7 +186,13 @@ async def claim_free_reprint(
             f"{amount(limit, unit)}, and this print is {amount(used, unit)}."
         )
 
-    candidates = (await session.scalars(unclaimed_failures(user_id, machine))).all()
+    failures = unclaimed_failures(user_id, machine)
+    if editing is not None:
+        if await session.scalar(select(exists().where(MachineUsage.reprint_of_id == editing.id))):
+            return None, CHARGED + "this print already earned a free reprint when it failed."
+        failures = failures.where(MachineUsage.time_started < editing.time_started)
+
+    candidates = (await session.scalars(failures)).all()
     if not candidates:
         return None, (
             CHARGED + "you have no failed print left to claim. Either nothing "
