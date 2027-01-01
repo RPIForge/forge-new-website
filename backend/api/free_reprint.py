@@ -115,7 +115,9 @@ def matches(used: Decimal, failed_used: Decimal) -> bool:
     return abs(used - failed_used) <= TOLERANCE
 
 
-def unclaimed_failures(user_id: UUID, machine: Machine):
+def unclaimed_failures(
+    user_id: UUID, machine: Machine, editing: MachineUsage | None = None
+):
     """The member's failed prints that can still earn a free reprint.
 
     Scoped to the machine's own type rather than the one machine, which is the
@@ -129,18 +131,23 @@ def unclaimed_failures(user_id: UUID, machine: Machine):
     paid for, so making one good again would turn a single paid print into an
     endless run of free ones -- the member is allowed one free reprint, and a
     free reprint that fails is where it stops.
+
+    When a logged usage is being edited, the failure it already claimed still
+    counts as unclaimed, and the usage cannot stand as its own failure.
     """
     claimed = select(MachineUsage.reprint_of_id).where(
         MachineUsage.reprint_of_id.is_not(None)
     )
-    return (
+    if editing is not None:
+        claimed = claimed.where(MachineUsage.id != editing.id)
+
+    failures = (
         select(MachineUsage)
         .join(Machine, Machine.id == MachineUsage.machine_id)
         .where(MachineUsage.user_id == user_id)
         .where(Machine.type_id == machine.type_id)
         .where(MachineUsage.failed.is_(True))
         .where(MachineUsage.reprint_of_id.is_(None))
-        .where(MachineUsage.id.not_in(claimed))
         .options(
             selectinload(MachineUsage.resources_used).selectinload(
                 ResourceUsageQuantity.resource
@@ -151,6 +158,9 @@ def unclaimed_failures(user_id: UUID, machine: Machine):
             MachineUsage.time_started.desc(),
         )
     )
+    if editing is not None:
+        failures = failures.where(MachineUsage.id != editing.id)
+    return failures.where(MachineUsage.id.not_in(claimed))
 
 
 async def claim_free_reprint(
@@ -158,6 +168,7 @@ async def claim_free_reprint(
     user_id: UUID,
     machine: Machine,
     quantities: list[ResourceUsageQuantity],
+    editing: MachineUsage | None = None,
 ) -> tuple[MachineUsage | None, str | None]:
     """Decide whether this reprint is free, and against which failed print.
 
@@ -182,12 +193,20 @@ async def claim_free_reprint(
             f"{amount(limit, unit)}, and this print is {amount(used, unit)}."
         )
 
-    candidates = (await session.scalars(unclaimed_failures(user_id, machine))).all()
+    candidates = (
+        await session.scalars(unclaimed_failures(user_id, machine, editing))
+    ).all()
     if not candidates:
         return None, (
             CHARGED + "you have no failed print left to claim. Either nothing "
             "of yours has failed on this kind of machine, or the failure has "
             "already had its free reprint."
+        )
+
+    # An edited reprint keeps the failure it already claimed if that still fits.
+    if editing is not None and editing.reprint_of_id is not None:
+        candidates = sorted(
+            candidates, key=lambda failure: failure.id != editing.reprint_of_id
         )
 
     # Newest first, so the failure claimed is the one the member most likely

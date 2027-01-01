@@ -129,6 +129,37 @@ class PricedUsage:
     reprint_note: str | None
 
 
+async def price_request(
+    session: AsyncSession,
+    machine: Machine,
+    request: MachineUsageRequest,
+    member_id: UUID,
+    editing: MachineUsage | None = None,
+) -> tuple[list[ResourceUsageQuantity], Decimal, MachineUsage | None, str | None]:
+    """The materials, cost, claimed failure and reprint note for a request.
+
+    Only the price: whether the machine may be used right now is price_usage's
+    question, and does not arise when correcting a usage already logged.
+    member_id is whoever the usage belongs to, who need not be the person
+    editing it.
+    """
+    resource_usage_quantities, total_cost = price_resources(machine.type.resource_slots, request.resource_usages)
+    total_cost += round(
+        Decimal(request.duration_seconds / 3600) * (machine.type.cost_per_hour), 2
+    )
+
+    reprint_of = None
+    reprint_note = None
+    if request.is_reprint:
+        reprint_of, reprint_note = await claim_free_reprint(
+            session, member_id, machine, resource_usage_quantities, editing
+        )
+        if reprint_of is not None:
+            total_cost = 0
+
+    return resource_usage_quantities, total_cost, reprint_of, reprint_note
+
+
 async def price_usage(
     machine_id: UUID,
     request: MachineUsageRequest,
@@ -223,19 +254,9 @@ async def price_usage(
             detail="You don't have permission to log machine usages between semesters",
         )
         
-    resource_usage_quantities, total_cost = price_resources(machine.type.resource_slots, request.resource_usages)
-    total_cost += round(
-        Decimal(request.duration_seconds / 3600) * (machine.type.cost_per_hour), 2
+    resource_usage_quantities, total_cost, reprint_of, reprint_note = await price_request(
+        session, machine, request, current_user.id
     )
-
-    reprint_of = None
-    reprint_note = None
-    if request.is_reprint:
-        reprint_of, reprint_note = await claim_free_reprint(
-            session, current_user.id, machine, resource_usage_quantities
-        )
-        if reprint_of is not None:
-            total_cost = 0
 
     return PricedUsage(
         machine=machine,

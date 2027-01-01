@@ -14,13 +14,14 @@ from models.machine import Machine
 from models.machine_hourly_session import MachineHourlySession
 from models.machine_type import MachineType
 from models.machine_usage import MachineUsage
+from models.resource_slot import ResourceSlot
 from models.semester import Semester
 from models.state import State
 from models.resource_usage_quantity import ResourceUsageQuantity
 from schemas.responses import ActiveHourlyResponse, UsageResponse
 from schemas.requests import MachineUsageRequest
 
-from .use_a_machine import price_usage
+from .use_a_machine import price_request
 from ..free_reprint import ALREADY_CLAIMED
 
 from ..deps import DBSession, Limit, Offset, PermittedUserChecker
@@ -239,24 +240,49 @@ async def edit_usage(
     logContent["target_user"] = usage.user.RCSID
     logContent["current_user"] = current_user.RCSID
 
-    priced = await price_usage(usage.machine_id, request, session, current_user, lock_machine=True)
-    if usage.resources_used != priced.quantities:
+    # Locked like a new booking, so two submissions do not race for a failure.
+    machine = await session.scalar(
+        select(Machine)
+        .where(Machine.id == usage.machine_id)
+        .options(
+            selectinload(Machine.type)
+            .selectinload(MachineType.resource_slots)
+            .selectinload(ResourceSlot.valid_resources)
+        )
+        .with_for_update(key_share=True)
+    )
+    if machine.type.manual_hourly or machine.type.manual_materials:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Usages logged from an open session can't be edited.",
+        )
+
+    quantities, total_cost, reprint_of, _ = await price_request(
+        session, machine, request, usage.user_id, editing=usage
+    )
+    if usage.resources_used != quantities:
         for resource in usage.resources_used:
             await session.delete(resource)
-        usage.resources_used = priced.quantities
-    if usage.cost != priced.total_cost:
+        usage.resources_used = quantities
+    if usage.cost != total_cost:
         logContent["old_price"] = str(usage.cost)
-        logContent["new_price"] = str(priced.total_cost)
+        logContent["new_price"] = str(total_cost)
         needsLog = True
-        usage.cost = priced.total_cost
-    usage.reprint_of = priced.reprint_of
+        usage.cost = total_cost
+    if usage.duration_seconds != request.duration_seconds:
+        logContent["old_duration_seconds"] = usage.duration_seconds
+        logContent["new_duration_seconds"] = request.duration_seconds
+        needsLog = True
+        usage.duration_seconds = request.duration_seconds
+    usage.is_reprint = request.is_reprint
+    usage.reprint_of = reprint_of
 
     session.add(usage)
     try:
         await session.commit()
     except IntegrityError:
         await session.rollback()
-        if usage.reprint_of is None:
+        if reprint_of is None:
             raise
         # The unique constraint on reprint_of_id caught a free reprint granted
         # against a failure another submission claimed between the pick and
@@ -289,11 +315,27 @@ async def delete_usage(
         select(MachineUsage).where(MachineUsage.id == usage_id)
         .options(selectinload(MachineUsage.user))
         .options(selectinload(MachineUsage.resources_used))
+        # Held so that nobody claims a reprint against it between check and delete.
+        .with_for_update()
     )
     if not usage:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Machine usage with provided ID not found",
+        )
+
+    active_on = await session.scalar(
+        select(Machine.name).where(Machine.active_usage_id == usage.id)
+    )
+    if active_on is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"This usage is still active on {active_on}. Clear the machine before deleting it.",
+        )
+    if await session.scalar(select(exists().where(MachineUsage.reprint_of_id == usage.id))):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A free reprint was given for this failed print. Delete the reprint before deleting it.",
         )
 
     for resource in usage.resources_used:
