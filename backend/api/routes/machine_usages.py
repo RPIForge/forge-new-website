@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import exists, func, select
@@ -30,8 +30,8 @@ from schemas.responses import (
 )
 from schemas.requests import MachineUsageEditRequest
 
-from .use_a_machine import price_request
-from ..free_reprint import ALREADY_CLAIMED, lock_claims, outgrows_its_reprint
+from ..free_reprint import ALREADY_CLAIMED, claim_free_reprint
+from ..resource_pricing import price_resources
 
 from ..deps import DBSession, Limit, Offset, PermittedUserChecker
 from models.user import User
@@ -76,20 +76,18 @@ def to_usage_details(usage: MachineUsage) -> UsageDetailsResponse:
     )
 
 
-def loggable_materials(lines: list[ResourceUsageQuantity]) -> list[dict[str, str | bool]]:
-    """Materials as an audit log keeps them, in an order that can be compared."""
-    return sorted(
-        (
-            {
-                "resource_id": str(line.resource.id),
-                "name": line.resource.name,
-                "amount": f"{line.amount:.5f}",
-                "is_own_material": line.is_own_material,
-            }
-            for line in lines
+def loggable(usage: MachineUsage) -> dict[str, Any]:
+    """A usage as the audit log keeps it. Needs its materials loaded."""
+    return {
+        "cost": f"{usage.cost:.5f}",
+        "duration_seconds": usage.duration_seconds,
+        "is_reprint": usage.is_reprint,
+        "reprint_of": str(usage.reprint_of_id) if usage.reprint_of_id else None,
+        "materials": sorted(
+            f"{line.resource.name}: {line.amount:.5f}{' (own)' if line.is_own_material else ''}"
+            for line in usage.resources_used
         ),
-        key=lambda line: (line["resource_id"], line["amount"], line["is_own_material"]),
-    )
+    }
 
 
 async def fetch_usages(
@@ -272,18 +270,19 @@ async def edit_usage(
         User, Depends(PermittedUserChecker({Permissions.CAN_EDIT_MACHINE_USAGES}))
     ]
 ) -> MachineUsageResult:
-    """Correct a logged usage.
-
-    Answers as logging one does, so whoever edits it sees the cost and the
-    reason a reprint was charged in the same words the member would.
-    """
+    """Correct a logged usage, at the prices it was logged at."""
 
     usage = await session.scalar(
         select(MachineUsage).where(MachineUsage.id == usage_id)
-        .options(selectinload(MachineUsage.user))
-        .options(selectinload(MachineUsage.resources_used).selectinload(ResourceUsageQuantity.resource))
-        # A second save waits here and then reads what the first one wrote.
-        # FOR NO KEY UPDATE, so as not to block a reprint claiming this usage.
+        .options(
+            selectinload(MachineUsage.user),
+            selectinload(MachineUsage.resources_used).selectinload(ResourceUsageQuantity.resource),
+            selectinload(MachineUsage.machine)
+            .selectinload(Machine.type)
+            .selectinload(MachineType.resource_slots)
+            .selectinload(ResourceSlot.valid_resources),
+        )
+        # So that saving twice at once does not record the materials twice.
         .with_for_update(key_share=True)
     )
     if not usage:
@@ -292,91 +291,64 @@ async def edit_usage(
             detail="Machine usage with provided ID not found",
         )
 
-    if usage.duration_seconds and not request.duration_seconds:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Enter how long the machine was used.",
-        )
+    before = loggable(usage)
+    was_free = usage.is_reprint and usage.cost == 0
 
-    # Locked like a new booking, so two submissions do not race for a failure.
-    machine = await session.scalar(
-        select(Machine)
-        .where(Machine.id == usage.machine_id)
-        .options(
-            selectinload(Machine.type)
-            .selectinload(MachineType.resource_slots)
-            .selectinload(ResourceSlot.valid_resources)
-        )
-        .with_for_update(key_share=True)
-    )
-    await lock_claims(session, usage.user_id)
-    quantities, total_cost, reprint_of, reprint_note = await price_request(
-        session, machine, request, usage.user_id, editing=usage
-    )
-    if await outgrows_its_reprint(session, usage, quantities):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="A free reprint was given for this failed print, and wouldn't match it at this size. Edit the reprint first.",
-        )
+    if request.resource_usages is not None:
+        materials, _ = price_resources(usage.machine.type.resource_slots, request.resource_usages)
+        paid = {line.resource_id: line.cpu_at_usage for line in usage.resources_used}
+        for line in materials:
+            line.cpu_at_usage = paid.get(line.resource.id, line.cpu_at_usage)
+        for line in usage.resources_used:
+            await session.delete(line)
+        usage.resources_used = materials
+    if request.duration_seconds is not None:
+        usage.duration_seconds = request.duration_seconds
+    if request.is_reprint is not None:
+        usage.is_reprint = request.is_reprint
 
-    # As the column stores it, so that an unchanged cost compares equal.
-    total_cost = round(Decimal(total_cost), 5)
-    # One billed by material was never timed, and stays that way.
-    duration_seconds = usage.duration_seconds and request.duration_seconds
+    # A free reprint stays free for as long as it is marked as one.
+    reprint_note = None
+    if not (was_free and usage.is_reprint):
+        failure = None
+        if usage.is_reprint:
+            failure, reprint_note = await claim_free_reprint(
+                session, usage.user_id, usage.machine, usage.resources_used, editing=usage
+            )
+        usage.reprint_of_id = failure.id if failure else None
 
-    values = {
-        "price": (str(usage.cost), str(total_cost)),
-        "duration_seconds": (usage.duration_seconds, duration_seconds),
-        "materials": (loggable_materials(usage.resources_used), loggable_materials(quantities)),
-        "is_reprint": (usage.is_reprint, request.is_reprint),
-        "reprint_of": (
-            str(usage.reprint_of_id) if usage.reprint_of_id else None,
-            str(reprint_of.id) if reprint_of else None,
-        ),
-    }
-    changes = {name: (old, new) for name, (old, new) in values.items() if old != new}
+        cost = Decimal(0)
+        if failure is None:
+            cost = round(usage.hourly_rate * usage.duration_seconds / 3600, 2) + sum(
+                line.amount * line.cpu_at_usage
+                for line in usage.resources_used if not line.is_own_material
+            )
+        # Sessions round differently from prints. A cent apart is the same charge.
+        if failure or abs(cost - usage.cost) > Decimal("0.01"):
+            usage.cost = cost
 
-    if "materials" in changes:
-        for resource in usage.resources_used:
-            await session.delete(resource)
-        usage.resources_used = quantities
-    usage.cost = total_cost
-    usage.duration_seconds = duration_seconds
-    usage.is_reprint = request.is_reprint
-    usage.reprint_of = reprint_of
+    after = loggable(usage)
+    if after != before:
+        session.add(AuditLog(
+            type=LogType.MACHINE_USAGE_EDITED,
+            content={
+                "machine_usage_id": str(usage.id),
+                "target_user": usage.user.RCSID,
+                "current_user": current_user.RCSID,
+                "before": before,
+                "after": after,
+            },
+        ))
 
-    if changes:
-        content = {
-            "machine_usage_id": str(usage.id),
-            "target_user": usage.user.RCSID,
-            "current_user": current_user.RCSID,
-        }
-        for name, (old, new) in changes.items():
-            content[f"old_{name}"] = old
-            content[f"new_{name}"] = new
-        # Saved with the edit, so neither is there without the other.
-        session.add(AuditLog(type=LogType.MACHINE_USAGE_EDITED, content=content))
-
-    session.add(usage)
     try:
         await session.commit()
     except IntegrityError:
-        await session.rollback()
-        if reprint_of is None:
-            raise
-        # The unique constraint on reprint_of_id caught a free reprint granted
-        # against a failure another submission claimed between the pick and
-        # this commit. Nothing was written, and submitting again takes the
-        # next failure.
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=ALREADY_CLAIMED,
-        )
+        # Another submission claimed the same failed print first.
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=ALREADY_CLAIMED)
 
     return MachineUsageResult(
-        cost=total_cost,
-        # Not reprint_of, which reprints from before claims were recorded lack.
-        free_reprint=request.is_reprint and reprint_note is None,
+        cost=usage.cost,
+        free_reprint=usage.is_reprint and reprint_note is None,
         reprint_note=reprint_note,
     )
 
@@ -425,14 +397,9 @@ async def delete_usage(
             "current_user": current_user.RCSID,
             "machine_id": str(usage.machine_id),
             "machine_name": usage.machine.name,
-            "semester_id": str(usage.semester_id) if usage.semester_id else None,
             "time_started": usage.time_started.isoformat(),
-            "duration_seconds": usage.duration_seconds,
-            "usage_cost": str(usage.cost),
-            "materials": loggable_materials(usage.resources_used),
             "failed": usage.failed,
-            "is_reprint": usage.is_reprint,
-            "reprint_of": str(usage.reprint_of_id) if usage.reprint_of_id else None,
+            **loggable(usage),
         },
     )
     session.add(audit_log)

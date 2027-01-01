@@ -36,8 +36,8 @@ class ResourceUsageQuantity(Base):
     # survives, so nobody's balance moves, but what the print was made of and
     # what it cost per unit at the time do not -- and free_reprint sizes a
     # past failure from exactly these rows, so a member can quietly lose a
-    # reprint they had earned. The delete endpoint therefore refuses a resource
-    # that any usage has consumed.
+    # reprint they had earned. The delete endpoint guards against a resource
+    # still attached to a slot; it does not guard against one with history.
     resource_id: Mapped[UUID] = mapped_column(
         DB_UUID(as_uuid=True),
         ForeignKey("resources.id", onupdate="CASCADE", ondelete="CASCADE"),

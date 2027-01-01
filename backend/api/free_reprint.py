@@ -44,13 +44,12 @@ judgement the member could not have made from the form.
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import exists, or_, select
+from sqlalchemy import exists, select
 from sqlalchemy.orm import selectinload
 
 from models.machine import Machine
 from models.machine_usage import MachineUsage
 from models.resource_usage_quantity import ResourceUsageQuantity
-from models.user import User
 
 # Prefixes the reason a reprint was charged, so the member reads the outcome
 # before the explanation.
@@ -116,9 +115,7 @@ def matches(used: Decimal, failed_used: Decimal) -> bool:
     return abs(used - failed_used) <= TOLERANCE
 
 
-def unclaimed_failures(
-    user_id: UUID, machine: Machine, editing: MachineUsage | None = None
-):
+def unclaimed_failures(user_id: UUID, machine: Machine):
     """The member's failed prints that can still earn a free reprint.
 
     Scoped to the machine's own type rather than the one machine, which is the
@@ -132,24 +129,18 @@ def unclaimed_failures(
     paid for, so making one good again would turn a single paid print into an
     endless run of free ones -- the member is allowed one free reprint, and a
     free reprint that fails is where it stops.
-
-    When a logged usage is being edited, the failure it already claimed still
-    counts as unclaimed. Any other has to be a print started before it, since
-    a later failure is not what it was a reprint of.
     """
     claimed = select(MachineUsage.reprint_of_id).where(
         MachineUsage.reprint_of_id.is_not(None)
     )
-    if editing is not None:
-        claimed = claimed.where(MachineUsage.id != editing.id)
-
-    failures = (
+    return (
         select(MachineUsage)
         .join(Machine, Machine.id == MachineUsage.machine_id)
         .where(MachineUsage.user_id == user_id)
         .where(Machine.type_id == machine.type_id)
         .where(MachineUsage.failed.is_(True))
         .where(MachineUsage.reprint_of_id.is_(None))
+        .where(MachineUsage.id.not_in(claimed))
         .options(
             selectinload(MachineUsage.resources_used).selectinload(
                 ResourceUsageQuantity.resource
@@ -160,51 +151,6 @@ def unclaimed_failures(
             MachineUsage.time_started.desc(),
         )
     )
-    if editing is not None:
-        failures = failures.where(
-            or_(
-                MachineUsage.id == editing.reprint_of_id,
-                MachineUsage.time_started < editing.time_started,
-            )
-        )
-    return failures.where(MachineUsage.id.not_in(claimed))
-
-
-async def lock_claims(session, user_id: UUID) -> None:
-    """Hold the member's claims until commit, whichever machine they are on.
-
-    Locking the machine is not enough, because a failure on one can be claimed
-    from another: between a check that nobody claims it and the commit that
-    relies on it, somebody could. FOR NO KEY UPDATE, so that usages which
-    claim nothing can still be logged for the member meanwhile.
-    """
-    await session.execute(
-        select(User.id).where(User.id == user_id).with_for_update(key_share=True)
-    )
-
-
-async def outgrows_its_reprint(
-    session, failure: MachineUsage, quantities: list[ResourceUsageQuantity]
-) -> bool:
-    """Whether a failure, corrected to this material, no longer covers the
-    free reprint already given for it."""
-    size = forge_material(quantities)
-    if size == forge_material(failure.resources_used):
-        return False
-    reprint = await session.scalar(
-        select(MachineUsage)
-        .where(MachineUsage.reprint_of_id == failure.id)
-        .options(
-            selectinload(MachineUsage.resources_used).selectinload(
-                ResourceUsageQuantity.resource
-            )
-        )
-    )
-    if reprint is None:
-        return False
-    used, unit = forge_material(reprint.resources_used)
-    failed_used, failed_unit = size
-    return failed_used <= 0 or unit != failed_unit or not matches(used, failed_used)
 
 
 async def claim_free_reprint(
@@ -219,18 +165,10 @@ async def claim_free_reprint(
     Returns (the failure being claimed, None) when the reprint is free, or
     (None, reason) when it is charged. The reason names the actual numbers, so
     the form can explain the charge instead of applying it silently.
+
+    editing is the usage being corrected, when this is not a new print. It can
+    only be a reprint of something that ran before it.
     """
-    await lock_claims(session, user_id)
-
-    if (
-        editing is not None
-        and editing.reprint_of_id is not None
-        and forge_material(quantities) == forge_material(editing.resources_used)
-    ):
-        # Already granted for this much material. The limit may have changed
-        # since, but that is for reprints from then on.
-        return await session.get(MachineUsage, editing.reprint_of_id), None
-
     limit = machine.type.free_reprint_limit
     if limit is None:
         return None, CHARGED + "this kind of machine doesn't offer a free reprint."
@@ -248,28 +186,18 @@ async def claim_free_reprint(
             f"{amount(limit, unit)}, and this print is {amount(used, unit)}."
         )
 
-    if editing is not None and await session.scalar(
-        select(exists().where(MachineUsage.reprint_of_id == editing.id))
-    ):
-        return None, (
-            CHARGED + "a free reprint was already given for this print when it "
-            "failed, so it can't be free as well."
-        )
+    failures = unclaimed_failures(user_id, machine)
+    if editing is not None:
+        if await session.scalar(select(exists().where(MachineUsage.reprint_of_id == editing.id))):
+            return None, CHARGED + "this print already earned a free reprint when it failed."
+        failures = failures.where(MachineUsage.time_started < editing.time_started)
 
-    candidates = (
-        await session.scalars(unclaimed_failures(user_id, machine, editing))
-    ).all()
+    candidates = (await session.scalars(failures)).all()
     if not candidates:
         return None, (
             CHARGED + "you have no failed print left to claim. Either nothing "
             "of yours has failed on this kind of machine, or the failure has "
             "already had its free reprint."
-        )
-
-    # An edited reprint keeps the failure it already claimed if that still fits.
-    if editing is not None and editing.reprint_of_id is not None:
-        candidates = sorted(
-            candidates, key=lambda failure: failure.id != editing.reprint_of_id
         )
 
     # Newest first, so the failure claimed is the one the member most likely

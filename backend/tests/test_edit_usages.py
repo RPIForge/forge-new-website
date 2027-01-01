@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient, codes
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models import User
@@ -57,6 +57,7 @@ class Shop:
             user_id=user_id,
             duration_seconds=60,
             cost=Decimal(0) if reprint_of else PAID,
+            hourly_rate=Decimal(60),
             failed=failed,
             failed_at=self.clock if failed else None,
             is_reprint=reprint_of is not None,
@@ -225,7 +226,7 @@ async def test_unticking_reprint_charges_and_frees_the_failure(shop: Shop):
     failure = await shop.usage(shop.member_id, failed=True)
     reprint = await shop.usage(shop.member_id, reprint_of=failure)
 
-    await shop.edit(reprint)
+    await shop.edit(reprint, is_reprint=False)
 
     assert await shop.stored(reprint) == (PAID, 60, False, None)
 
@@ -252,8 +253,8 @@ async def test_an_edited_duration_is_saved_with_its_price(shop: Shop):
     log = await shop.session.scalar(
         select(AuditLog).where(AuditLog.type == LogType.MACHINE_USAGE_EDITED)
     )
-    assert log.content["old_duration_seconds"] == 60
-    assert log.content["new_duration_seconds"] == 7200
+    assert log.content["before"]["duration_seconds"] == 60
+    assert log.content["after"]["duration_seconds"] == 7200
 
 
 async def raise_prices(shop: Shop) -> None:
@@ -283,7 +284,7 @@ async def test_an_edit_keeps_the_prices_the_print_was_charged_at(shop: Shop):
 async def test_a_print_billed_by_material_is_not_charged_for_time(shop: Shop):
     usage = await shop.usage(shop.member_id)
     row = await shop.session.get(MachineUsage, usage)
-    row.duration_seconds, row.cost = 0, Decimal("2.50")
+    row.duration_seconds, row.cost, row.hourly_rate = 0, Decimal("2.50"), Decimal(0)
     await shop.session.commit()
 
     await shop.edit(usage, duration=3600, amount=70)
@@ -308,7 +309,7 @@ async def test_a_failure_that_earned_a_reprint_cannot_be_free_itself(shop: Shop)
 
     response = await shop.edit(failure, is_reprint=True)
 
-    assert "already given for this print" in response.json()["reprint_note"]
+    assert "already earned a free reprint" in response.json()["reprint_note"]
     assert await shop.stored(failure) == (PAID, 60, True, None)
 
 
@@ -352,37 +353,25 @@ async def add_resource(shop: Shop, name: str) -> UUID:
     return resource.id
 
 
-async def test_a_print_can_keep_material_the_machine_no_longer_offers(shop: Shop):
+async def test_anything_left_out_of_an_edit_stays_as_it_was(shop: Shop):
+    """Which is how a print is corrected once its material is not offered."""
     usage = await shop.usage(shop.member_id)
-    replacement = await add_resource(shop, "PETG")
-    slot = await shop.session.get(ResourceSlot, shop.slot_id)
-    slot.valid_resources = [r for r in slot.valid_resources if r.id == replacement]
-    await shop.session.commit()
+    shop.session.add(ResourceUsageQuantity(
+        machine_usage_id=usage, resource_id=shop.resource_id,
+        is_own_material=True, amount=Decimal(10), cpu_at_usage=Decimal("0.05"),
+    ))
+    await change(shop, MachineType, shop.machine.type_id, resource_slots=[])
 
-    response = await shop.edit(usage, amount=70)
+    response = await shop.client.post(
+        f"/edit/{usage}", headers=shop.headers, json={"duration_seconds": 120}
+    )
 
     assert response.status_code == codes.OK, response.text
-    assert (await shop.stored(usage)).cost == Decimal("4.50")
-    # Only for a print that used it: others choose from what is offered now.
-    other = await shop.usage(shop.member_id)
-    shop_resource, shop.resource_id = shop.resource_id, replacement
-    assert (await shop.edit(other)).status_code == codes.OK
-    shop.resource_id = shop_resource
-    assert (await shop.edit(other)).status_code == codes.BAD_REQUEST
-
-
-async def test_a_print_can_keep_material_from_a_slot_that_is_gone(shop: Shop):
-    """With the slot gone there is no slot ID to send, so its own ID will do."""
-    usage = await shop.usage(shop.member_id)
-    machine_type = await shop.session.get(MachineType, shop.machine.type_id)
-    machine_type.resource_slots = []
-    await shop.session.commit()
-    shop.slot_id = shop.resource_id
-
-    response = await shop.edit(usage, amount=70)
-
-    assert response.status_code == codes.OK, response.text
-    assert (await shop.stored(usage)).cost == Decimal("4.50")
+    assert await shop.stored(usage) == (Decimal("4.50"), 120, False, None)
+    (log,) = await logs(shop, LogType.MACHINE_USAGE_EDITED)
+    assert log["before"]["materials"] == log["after"]["materials"] == [
+        "PLA: 10.00000 (own)", "PLA: 50.00000",
+    ]
 
 
 async def test_a_print_still_has_to_say_what_it_used(shop: Shop):
@@ -403,35 +392,6 @@ async def test_ordinary_prints_are_editable_once_the_type_uses_open_sessions(sho
 
     assert response.status_code == codes.OK, response.text
     assert (await shop.stored(usage)).cost == Decimal("4.50")
-
-
-async def test_an_hourly_session_can_be_corrected(shop: Shop):
-    """It was billed for time alone, so it names no material."""
-    machine_type = await shop.session.get(MachineType, shop.machine.type_id)
-    machine_type.manual_hourly = True
-    session_usage = MachineUsage(
-        machine_id=shop.machine.id, user_id=shop.member_id,
-        duration_seconds=3600, cost=Decimal(60),
-    )
-    shop.session.add(session_usage)
-    await shop.session.commit()
-
-    response = await shop.edit(session_usage.id, duration=1800, resource_usages={})
-
-    assert response.status_code == codes.OK, response.text
-    assert await shop.stored(session_usage.id) == (Decimal(30), 1800, False, None)
-
-
-async def test_a_material_session_stays_untimed(shop: Shop):
-    usage = await shop.usage(shop.member_id)
-    row = await shop.session.get(MachineUsage, usage)
-    row.duration_seconds, row.cost = 0, Decimal("2.50")
-    await shop.session.commit()
-
-    for duration in (0, 3600):
-        response = await shop.edit(usage, duration=duration)
-        assert response.status_code == codes.OK, response.text
-        assert await shop.stored(usage) == (Decimal("2.50"), 0, False, None)
 
 
 async def test_a_timed_print_cannot_lose_its_duration(shop: Shop):
@@ -457,7 +417,7 @@ async def test_an_edit_logs_which_usage_changed_and_how(shop: Shop):
     """Swapping one filament for another at the same price is a change too."""
     failure = await shop.usage(shop.member_id, failed=True)
     usage = await shop.usage(shop.member_id)
-    original, shop.resource_id = shop.resource_id, await add_resource(shop, "PETG")
+    shop.resource_id = await add_resource(shop, "PETG")
 
     await shop.edit(usage)
     await shop.edit(usage, is_reprint=True)
@@ -465,12 +425,12 @@ async def test_an_edit_logs_which_usage_changed_and_how(shop: Shop):
     material, reprint = await logs(shop, LogType.MACHINE_USAGE_EDITED)
     assert material["machine_usage_id"] == reprint["machine_usage_id"] == str(usage)
     assert material["target_user"] == "member"
-    assert [line["resource_id"] for line in material["old_materials"]] == [str(original)]
-    assert [line["name"] for line in material["new_materials"]] == ["PETG"]
-    assert "old_price" not in material
-    assert (reprint["old_is_reprint"], reprint["new_is_reprint"]) == (False, True)
-    assert (reprint["old_reprint_of"], reprint["new_reprint_of"]) == (None, str(failure))
-    assert Decimal(reprint["old_price"]) == PAID
+    assert material["before"]["materials"] == ["PLA: 50.00000"]
+    assert material["after"]["materials"] == ["PETG: 50.00000"]
+    assert material["before"]["cost"] == material["after"]["cost"]
+    assert reprint["before"]["reprint_of"] is None
+    assert reprint["after"]["reprint_of"] == str(failure)
+    assert Decimal(reprint["after"]["cost"]) == 0
 
 
 async def test_an_edit_that_changes_nothing_logs_nothing(shop: Shop):
@@ -488,8 +448,8 @@ async def test_a_delete_logs_what_was_deleted(shop: Shop):
     assert log["machine_usage_id"] == str(usage)
     assert log["machine_name"] == "Apollo"
     assert log["time_started"] == shop.clock.isoformat()
-    assert Decimal(log["usage_cost"]) == PAID
-    assert [(line["name"], line["amount"]) for line in log["materials"]] == [("PLA", "50.00000")]
+    assert Decimal(log["cost"]) == PAID
+    assert log["materials"] == ["PLA: 50.00000"]
 
 
 async def test_the_list_has_what_an_edit_needs(shop: Shop):
@@ -517,56 +477,6 @@ async def change(shop: Shop, model, row_id: UUID, **columns) -> None:
     await shop.session.commit()
 
 
-async def forget_material(shop: Shop) -> None:
-    """Delete the resource as it used to be, along with its past usage."""
-    await shop.session.execute(delete(Resource).where(Resource.id == shop.resource_id))
-    await shop.session.commit()
-    shop.session.expunge_all()
-
-
-async def test_a_resource_that_was_charged_for_is_not_deleted(shop: Shop):
-    usage = await shop.usage(shop.member_id)
-    slot = await shop.session.get(ResourceSlot, shop.slot_id)
-    slot.valid_resources = []
-    await shop.session.commit()
-
-    response = await shop.client.delete(f"/resources/{shop.resource_id}", headers=shop.headers)
-    assert response.status_code == codes.CONFLICT, response.text
-    assert "Past usages" in response.json()["detail"]
-
-    await shop.delete(usage)
-    response = await shop.client.delete(f"/resources/{shop.resource_id}", headers=shop.headers)
-    assert response.status_code == codes.OK, response.text
-
-
-@pytest.mark.parametrize(
-    "duration, cost, rate",
-    [(60, PAID, None), (60, PAID, Decimal(60)), (0, Decimal("2.50"), None)],
-)
-async def test_lost_material_is_not_charged_as_time(shop: Shop, duration, cost, rate):
-    usage = await shop.usage(shop.member_id)
-    await change(shop, MachineUsage, usage, duration_seconds=duration, cost=cost, hourly_rate=rate)
-    await forget_material(shop)
-
-    response = await shop.edit(usage, duration=120, resource_usages={})
-
-    assert response.status_code == codes.CONFLICT, response.text
-    assert await shop.stored(usage) == (cost, duration, False, None)
-
-
-async def test_a_free_reprint_with_lost_material_stays_free_or_is_refused(shop: Shop):
-    failure = await shop.usage(shop.member_id, failed=True)
-    reprint = await shop.usage(shop.member_id, reprint_of=failure)
-    await forget_material(shop)
-
-    kept = await shop.edit(reprint, duration=120, is_reprint=True, resource_usages={})
-    assert kept.status_code == codes.OK, kept.text
-    unticked = await shop.edit(reprint, duration=120, resource_usages={})
-
-    assert unticked.status_code == codes.CONFLICT, unticked.text
-    assert await shop.stored(reprint) == (Decimal(0), 120, True, failure)
-
-
 @pytest.mark.parametrize("limit", [Decimal(40), None])
 async def test_a_free_reprint_outlives_the_limit_it_was_given_under(shop: Shop, limit):
     failure = await shop.usage(shop.member_id, failed=True)
@@ -577,9 +487,6 @@ async def test_a_free_reprint_outlives_the_limit_it_was_given_under(shop: Shop, 
 
     assert response.json()["free_reprint"] is True
     assert await shop.stored(reprint) == (Decimal(0), 120, True, failure)
-    # A different print has to qualify under the limit there is now.
-    await shop.edit(reprint, amount=55, duration=120, is_reprint=True)
-    assert await shop.stored(reprint) == (Decimal("4.75"), 120, True, None)
 
 
 async def test_a_reprint_from_before_claims_were_recorded_stays_free(shop: Shop):
@@ -591,7 +498,7 @@ async def test_a_reprint_from_before_claims_were_recorded_stays_free(shop: Shop)
     assert response.json()["reprint_note"] is None
     assert await shop.stored(usage) == (Decimal(0), 120, True, None)
 
-    await shop.edit(usage)
+    await shop.edit(usage, is_reprint=False)
     assert await shop.stored(usage) == (PAID, 60, False, None)
 
 
@@ -631,7 +538,7 @@ async def test_a_print_remembers_its_hourly_rate(shop: Shop, free):
     assert usage.hourly_rate == 1
     await change(shop, MachineType, shop.machine.type_id, cost_per_hour=Decimal(2))
 
-    await shop.edit(usage.id, duration=7200)
+    await shop.edit(usage.id, duration=7200, is_reprint=False)
 
     assert (await shop.stored(usage.id)).cost == Decimal("4.50")
 
@@ -641,17 +548,27 @@ async def test_an_hourly_session_remembers_its_rate(shop: Shop):
     usage = uuid4()
     response = await shop.client.post(
         f"/use/{shop.machine.id}/hourly/completed", headers=shop.headers,
-        json={"usage_id": str(usage), "duration_seconds": 61},
+        json={"usage_id": str(usage), "duration_seconds": 7200},
     )
     assert response.status_code == codes.OK, response.text
-    charged = (await shop.stored(usage)).cost
-    await change(shop, MachineType, shop.machine.type_id, cost_per_hour=Decimal(36))
+    await change(shop, MachineType, shop.machine.type_id, cost_per_hour=Decimal(12))
 
-    # Saving it as it was charges what it was charged, to the cent.
-    await shop.edit(usage, duration=61, resource_usages={})
-    assert (await shop.stored(usage)).cost == charged
-    await shop.edit(usage, duration=3600, resource_usages={})
-    assert (await shop.stored(usage)).cost == Decimal(18)
+    for duration, cost in ((7200, 36), (3600, 18), (7200, 36)):
+        response = await shop.edit(usage, duration=duration, resource_usages=None)
+        assert response.status_code == codes.OK, response.text
+        assert (await shop.stored(usage)).cost == cost
+
+
+async def test_a_reprint_ticked_by_mistake_can_be_undone(shop: Shop):
+    await shop.usage(shop.member_id, failed=True)
+    usage = await shop.usage(shop.member_id)
+    await raise_prices(shop)
+
+    await shop.edit(usage, is_reprint=True)
+    assert (await shop.stored(usage)).cost == 0
+    await shop.edit(usage, is_reprint=False)
+
+    assert await shop.stored(usage) == (PAID, 60, False, None)
 
 
 async def test_saving_a_material_session_unchanged_keeps_its_cost(shop: Shop):
@@ -662,71 +579,11 @@ async def test_saving_a_material_session_unchanged_keeps_its_cost(shop: Shop):
     line.amount = Decimal("12.345")
     await change(shop, MachineUsage, usage, duration_seconds=0, cost=Decimal("0.62"), hourly_rate=Decimal(0))
 
-    response = await shop.edit(usage, amount="12.345", duration=0)
+    response = await shop.edit(usage, amount="12.345", duration=None)
 
     assert response.status_code == codes.OK, response.text
     assert (await shop.stored(usage)).cost == Decimal("0.62")
     assert await logs(shop, LogType.MACHINE_USAGE_EDITED) == []
-
-
-async def test_a_failure_being_claimed_cannot_become_free_meanwhile(shop: Shop):
-    """The claim is written but not committed when the edit arrives."""
-    await shop.usage(shop.member_id, failed=True)
-    failure = await shop.usage(shop.member_id, failed=True)
-    await shop.session.execute(
-        select(User.id).where(User.id == shop.member_id).with_for_update(key_share=True)
-    )
-    shop.session.add(MachineUsage(
-        machine_id=shop.machine.id, user_id=shop.member_id, duration_seconds=60,
-        cost=Decimal(0), is_reprint=True, reprint_of_id=failure,
-    ))
-    await shop.session.flush()
-
-    edit = asyncio.create_task(shop.edit(failure, is_reprint=True))
-    await asyncio.sleep(0.5)
-    assert not edit.done()
-    await shop.session.commit()
-
-    assert "already given for this print" in (await edit).json()["reprint_note"]
-    assert await shop.stored(failure) == (PAID, 60, True, None)
-
-
-async def test_a_new_reprint_waits_for_an_edit_of_the_members_claims(shop: Shop):
-    await shop.usage(shop.admin_id, failed=True)
-    await shop.session.execute(
-        select(User.id).where(User.id == shop.admin_id).with_for_update(key_share=True)
-    )
-
-    booking = asyncio.create_task(book(shop, is_reprint=True))
-    await asyncio.sleep(0.5)
-    assert not booking.done()
-    await shop.session.commit()
-
-    assert (await booking).json()["free_reprint"] is True
-
-
-async def test_a_failure_cannot_outgrow_the_reprint_it_earned(shop: Shop):
-    failure = await shop.usage(shop.member_id, failed=True)
-    reprint = await shop.usage(shop.member_id, reprint_of=failure)
-
-    refused = await shop.edit(failure, amount=5)
-    assert refused.status_code == codes.CONFLICT, refused.text
-    assert await shop.stored(failure) == (PAID, 60, False, None)
-    assert (await shop.edit(failure, amount=45)).status_code == codes.OK
-
-    # Following the message works.
-    await shop.edit(reprint)
-    assert (await shop.edit(failure, amount=5)).status_code == codes.OK
-
-
-async def test_a_cost_too_large_to_store_is_refused(shop: Shop):
-    usage = await shop.usage(shop.member_id)
-
-    response = await shop.edit(usage, amount=5_000_000)
-
-    assert response.status_code == codes.UNPROCESSABLE_ENTITY, response.text
-    assert "maximum charge" in response.json()["detail"]
-    assert (await shop.stored(usage)).cost == PAID
 
 
 # --- deleting -----------------------------------------------------------

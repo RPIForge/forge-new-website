@@ -1,11 +1,7 @@
 """Store the hourly rate a usage was charged at.
 
-An edit keeps the prices a print was charged at. Materials already record
-theirs, but the rate for machine time could only be worked back from the cost,
-which is rounded to the cent and is zero on a free reprint.
-
-Older rows stay NULL, meaning unknown: what they were charged at was never
-recorded, and today's rate may not be it.
+So that editing a usage later charges the price it was logged at. Usages from
+before this get the rate their machine type has now.
 """
 
 import sqlalchemy as sa
@@ -19,6 +15,13 @@ depends_on = None
 
 def upgrade() -> None:
     op.add_column("machine_usages", sa.Column("hourly_rate", sa.DECIMAL(precision=10, scale=5), nullable=True))
+    # Sessions billed by material have no duration, and are not charged for time.
+    op.execute("""
+        UPDATE machine_usages
+        SET hourly_rate = CASE WHEN duration_seconds = 0 THEN 0 ELSE machine_types.cost_per_hour END
+        FROM machines JOIN machine_types ON machine_types.id = machines.type_id
+        WHERE machines.id = machine_usages.machine_id
+    """)
 
 
 def downgrade() -> None:
