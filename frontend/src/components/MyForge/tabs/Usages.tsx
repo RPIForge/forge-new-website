@@ -4,15 +4,15 @@ import { MachineUsage } from 'src/interfaces';
 
 import '../styles/TabStyles.scss';
 
-const formatDuration = (seconds: number): string => {
+export const formatDuration = (seconds: number): string => {
     if (!seconds) return '—';
     const minutes = Math.floor(seconds / 60);
     return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 };
 
-const failureDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+export const dateAndTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
-const failureTime = ({ failed_at }: MachineUsage) => {
+export const failureTime = ({ failed_at }: MachineUsage) => {
     const timestamp = failed_at ? Date.parse(failed_at) : NaN;
     return Number.isFinite(timestamp) ? timestamp : null;
 };
@@ -29,7 +29,7 @@ const columns: ColumnDef<MachineUsage>[] = [
         label: 'Failure Date',
         render: (u) => {
             const time = failureTime(u);
-            return time === null ? '—' : failureDate.format(time);
+            return time === null ? '—' : dateAndTime.format(time);
         },
         sortValue: failureTime,
     },

@@ -130,6 +130,20 @@ export interface MachineUsage {
     machine_id?: string
 };
 
+// What an admin gets for anyone's usage (UsageDetailsResponse)
+export interface MachineUsageDetails extends MachineUsage {
+    id: string;
+    user_name: string;
+    user_rcsid: string;
+    materials: {
+        resource_id: string;
+        name: string;
+        units: string;
+        amount: string | number;
+        is_own_material: boolean;
+    }[];
+}
+
 export interface Resource {
     id: string;
     name: string;

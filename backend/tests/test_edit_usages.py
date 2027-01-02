@@ -467,6 +467,20 @@ async def test_the_list_has_what_an_edit_needs(shop: Shop):
     assert Decimal(material["amount"]) == 50
 
 
+async def test_everyones_usages_are_listed_newest_first(shop: Shop):
+    oldest = await shop.usage(shop.member_id)
+    middle = await shop.usage(shop.admin_id)
+    newest = await shop.usage(shop.member_id)
+
+    response = await shop.client.get("/usages", headers=shop.headers)
+
+    assert response.status_code == codes.OK, response.text
+    listed = response.json()
+    assert [usage["id"] for usage in listed] == [str(newest), str(middle), str(oldest)]
+    assert (listed[0]["user_name"], listed[0]["user_rcsid"]) == ("Mem Ber", "member")
+    assert listed[1]["user_rcsid"] != "member"
+
+
 # --- what an edit must not change ----------------------------------------
 
 

@@ -41,6 +41,12 @@ router = APIRouter()
 
 UsageOrder = Literal["time_started", "cost", "name"]
 
+# What to_usage_details needs on top of what fetch_usages already loads.
+USAGE_DETAILS = (
+    joinedload(MachineUsage.user),
+    selectinload(MachineUsage.resources_used).selectinload(ResourceUsageQuantity.resource),
+)
+
 
 def to_usage_response(usage: MachineUsage) -> UsageResponse:
     """Needs the usage's machine, machine type and semester already loaded."""
@@ -58,11 +64,13 @@ def to_usage_response(usage: MachineUsage) -> UsageResponse:
 
 
 def to_usage_details(usage: MachineUsage) -> UsageDetailsResponse:
-    """Needs the usage's materials loaded as well."""
+    """Needs the usage's member and materials loaded as well."""
     return UsageDetailsResponse(
         **to_usage_response(usage).model_dump(),
         id=usage.id,
         machine_id=usage.machine_id,
+        user_name=f"{usage.user.first_name} {usage.user.last_name}",
+        user_rcsid=usage.user.RCSID,
         materials=[
             UsageMaterial(
                 resource_id=line.resource_id,
@@ -92,7 +100,7 @@ def loggable(usage: MachineUsage) -> dict[str, Any]:
 
 async def fetch_usages(
     session: AsyncSession,
-    user_id: UUID,
+    user_id: UUID | None,
     limit: int,
     offset: int,
     order_by: UsageOrder,
@@ -101,7 +109,7 @@ async def fetch_usages(
     unassigned: bool,
     *options: ExecutableOption,
 ) -> Sequence[MachineUsage]:
-    """One page of a user's usages, optionally limited to a semester or to none."""
+    """One page of usages, optionally limited to a user and to a semester or to none."""
     attr_key_map: dict[str, InstrumentedAttribute] = {
         "time_started": MachineUsage.time_started,
         "duration": MachineUsage.duration_seconds,
@@ -117,11 +125,12 @@ async def fetch_usages(
             .join(MachineUsage.machine)
             .options(contains_eager(MachineUsage.machine).joinedload(Machine.type))
             .options(joinedload(MachineUsage.semester), *options)
-            .where(MachineUsage.user_id == user_id)
             .order_by(order_determinant, MachineUsage.id)
             .offset(offset)
             .fetch(limit)
     )
+    if user_id is not None:
+        query = query.where(MachineUsage.user_id == user_id)
     if semester_id is not None:
         query = query.where(MachineUsage.semester_id == semester_id)
     elif unassigned:
@@ -241,6 +250,25 @@ async def get_my_current_usages(
         for hourly, name in hourly_sessions
     ]
 
+@router.get("/usages")
+async def get_all_usages(
+    session: DBSession,
+    current_user: Annotated[User, Depends(PermittedUserChecker({Permissions.CAN_SEE_MACHINE_USAGES}))],
+    limit: Limit = 20,
+    offset: Offset = 0,
+    order_by: UsageOrder = "time_started",
+    descending: bool = True,
+    semester_id: UUID | None = None,
+    unassigned: bool = False,
+) -> list[UsageDetailsResponse]:
+    """Fetch everyone's usage records, most recent first."""
+
+    usages = await fetch_usages(
+        session, None, limit, offset, order_by, descending, semester_id, unassigned, *USAGE_DETAILS
+    )
+    return [to_usage_details(usage) for usage in usages]
+
+
 @router.get("/usages/{user_id}")
 async def get_usages(
     session: DBSession,
@@ -256,8 +284,7 @@ async def get_usages(
     """Fetch a user's usage records, with what is needed to correct them."""
 
     usages = await fetch_usages(
-        session, user_id, limit, offset, order_by, descending, semester_id, unassigned,
-        selectinload(MachineUsage.resources_used).selectinload(ResourceUsageQuantity.resource),
+        session, user_id, limit, offset, order_by, descending, semester_id, unassigned, *USAGE_DETAILS
     )
     return [to_usage_details(usage) for usage in usages]
 
