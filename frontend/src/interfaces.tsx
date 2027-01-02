@@ -144,6 +144,18 @@ export interface MachineUsageDetails extends MachineUsage {
     }[];
 }
 
+// A failed usage and what the volunteer reported about it (UsageFailureResponse)
+export interface UsageFailure {
+    usage_id: string;
+    user_rcsid: string;
+    machine: string;
+    failure_percentage: number | null;
+    error_message: string | null;
+    noticeable_faults: string[];
+    failed_at: string | null;
+    time_started: string | null;
+}
+
 export interface Resource {
     id: string;
     name: string;

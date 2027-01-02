@@ -12,7 +12,7 @@ export const formatDuration = (seconds: number): string => {
 
 export const dateAndTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
-export const failureTime = ({ failed_at }: MachineUsage) => {
+export const failureTime = ({ failed_at }: Pick<MachineUsage, 'failed_at'>) => {
     const timestamp = failed_at ? Date.parse(failed_at) : NaN;
     return Number.isFinite(timestamp) ? timestamp : null;
 };

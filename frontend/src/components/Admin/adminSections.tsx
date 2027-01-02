@@ -8,6 +8,7 @@ const Resources = lazy(() => import('../MyForge/tabs/Resources'));
 const ResourceSlots = lazy(() => import('../MyForge/tabs/ResourceSlots'));
 const Users = lazy(() => import('../MyForge/tabs/Users'));
 const MachineUsages = lazy(() => import('../MyForge/tabs/MachineUsages'));
+const FailureLog = lazy(() => import('../MyForge/tabs/FailureLog'));
 const Semesters = lazy(() => import('./tabs/SemestersAdmin'));
 const ChargeSheets = lazy(() => import('../MyForge/tabs/ChargeSheets'));
 const Roles = lazy(() => import('../MyForge/tabs/Roles'));
@@ -33,6 +34,7 @@ export const ADMIN_SECTIONS: AdminSection[] = [
     { path: 'resource_slots', label: 'Resource Slots', element: <ResourceSlots />, visible: withTables(UserPermission.CAN_SEE_RESOURCE_SLOTS) },
     { path: 'users', label: 'Users', element: <Users />, visible: withTables(UserPermission.CAN_SEE_USERS) },
     { path: 'machine_usages', label: 'Machine Usages', element: <MachineUsages />, visible: withTables(UserPermission.CAN_SEE_MACHINE_USAGES) },
+    { path: 'failures', label: 'Failure Log', element: <FailureLog />, visible: (has) => has(UserPermission.CAN_VIEW_FAILURE_LOGS) },
     { path: 'semesters', label: 'Semesters', element: <Semesters />, visible: withTables(UserPermission.CAN_SEE_SEMESTERS) },
     { path: 'charge_sheets', label: 'Charge Sheets', element: <ChargeSheets />, visible: withTables(UserPermission.CAN_GET_CHARGES) },
     { path: 'roles', label: 'Roles', element: <Roles />, visible: (has) => has(UserPermission.CAN_SEE_ROLES) },

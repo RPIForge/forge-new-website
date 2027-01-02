@@ -327,7 +327,11 @@ export const FailAMachineForm: React.FC = () => {
 
     const [inProgress, setInProgress] = useState<Record<string, { usage_start?: string; usage_duration?: number }>>({});
 
+    // The machines the backend would accept a failure for right now
+    const [failableIds, setFailableIds] = useState<string[]>([]);
+
     const loadInProgress = () => {
+        OmniAPI.getAll("failable-machines").then(setFailableIds).catch(() => setFailableIds([]));
         OmniAPI.getPublic("machinestatus").then((res: any) => {
             const all = [...(res?.loners ?? []), ...(res?.groups ?? []).flatMap((g: any) => g.machines ?? [])];
             setInProgress(Object.fromEntries(all.filter((m: any) => m.in_use).map((m: any) => [m.id, m])));
@@ -338,7 +342,7 @@ export const FailAMachineForm: React.FC = () => {
         loadInProgress();
     }, []);
 
-    const failableMachines = machines.filter((machine) => machine.id in inProgress);
+    const failableMachines = machines.filter((machine) => failableIds.includes(machine.id));
 
     const PERCENT_MARGIN = 25;
 
@@ -463,6 +467,7 @@ export const FailAMachineForm: React.FC = () => {
      * Reset Form Fields
      */
     const resetFormFields = () => {
+        setSelectedMachineId("_");
         setEstimatedPercentCompleted(0);
         setPrinterErrorMessage("");
         setNoticeableFaults([]);
