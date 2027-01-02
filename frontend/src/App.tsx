@@ -15,7 +15,6 @@ const Login = lazy(() => import('./components/Forms/Login'));
 const Register = lazy(() => import('./components/Forms/Register'));
 const VerifyEmail = lazy(() => import('./components/Forms/VerifyEmail'));
 const ResetPassword = lazy(() => import('./components/Forms/ResetPassword'));
-const ComingSoon = lazy(() => import('./components/Home/ComingSoon'));
 const MyForge = lazy(() => import('./components/MyForge/MyForge'));
 const Admin = lazy(() => import('./components/Admin/Admin'));
 const Hours = lazy(() => import('./components/Hours/Hours'));
@@ -60,7 +59,6 @@ const PAGE_TITLES: Record<string, string> = {
     '/myforge/usages': 'My Usages',
     '/myforge/profile': 'Edit Profile',
     '/admin': 'Admin',
-    '/user': 'Coming Soon',
     ...Object.fromEntries(ADMIN_SECTIONS.map(({ path, label }) => [`/admin/${path}`, `${label} | Admin`])),
 };
 
@@ -76,7 +74,6 @@ function Site() {
         const pageTitle = PAGE_TITLES[path]
             ?? (path.startsWith('/reset/') ? 'Choose a New Password'
                 : path.startsWith('/verify-email/') ? 'Verify Your Email'
-                : path.startsWith('/create/') ? 'Coming Soon'
                 : path ? 'Page Not Found' : '');
         document.title = pageTitle ? `${pageTitle} | The Forge` : 'The Forge';
 
@@ -116,7 +113,6 @@ function Site() {
                     <Route path="/learn/sticker-preparation" element={<Navigate to="/faq" replace />} />
                     <Route path="/learn/troubleshooting" element={<Navigate to="/faq" replace />} />
 
-                    {/* New UX routes — pages coming soon */}
                     <Route path="/getting-started" Component={GettingStarted} />
                     <Route path="/faq" Component={FAQ} />
                     <Route path="/faq/etiquette" Component={Etiquette} />
@@ -133,31 +129,6 @@ function Site() {
                             <MyForge />
                         </ProtectedRoute>
                     }/>
-                    <Route path="/create/3dprint" element={
-                        <ProtectedRoute>
-                            <ComingSoon />
-                        </ProtectedRoute>
-                    } />
-                    <Route path="/create/laser" element={
-                        <ProtectedRoute>
-                            <ComingSoon />
-                        </ProtectedRoute>
-                    } />
-                    <Route path="/create/sticker" element={
-                        <ProtectedRoute>
-                            <ComingSoon />
-                        </ProtectedRoute>
-                    } />
-                    <Route path="/create/all" element={
-                        <ProtectedRoute>
-                            <ComingSoon />
-                        </ProtectedRoute>
-                    } />
-                    <Route path="/user" element={
-                        <ProtectedRoute>
-                            <ComingSoon />
-                        </ProtectedRoute>
-                    } />
                     <Route path="*" element={
                         <div className="flex-column-cover">
                             <h1>Page not found</h1>
