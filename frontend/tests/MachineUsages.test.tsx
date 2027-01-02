@@ -102,3 +102,28 @@ it('hides edit and delete without those permissions', async () => {
     expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
 });
+
+it('keeps the form open until a save in progress finishes', async () => {
+    let finish = (_: object) => {};
+    api.edit.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    await openPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.click(screen.getByLabelText('Is this a reprint?'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Close' }));
+    expect(screen.getByText('Saving…')).toBeTruthy();
+    finish({ reprint_note: null });
+    await waitFor(() => expect(screen.queryByText('Saving…')).toBeNull());
+    expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('searches the failure date shown, not the timestamp behind it', async () => {
+    const failed_at = '2026-12-09T18:00:00Z';
+    api.getAll.mockResolvedValue([{ ...usage, failed: true, failed_at }]);
+    await openPage();
+    const search = screen.getByLabelText('Search usages');
+    fireEvent.change(search, { target: { value: String(Date.parse(failed_at)) } });
+    await waitFor(() => expect(screen.queryByText('Alpha')).toBeNull());
+    fireEvent.change(search, { target: { value: 'Dec 9' } });
+    expect(await screen.findByText('Alpha')).toBeTruthy();
+});

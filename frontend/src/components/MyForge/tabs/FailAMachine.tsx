@@ -331,11 +331,16 @@ export const FailAMachineForm: React.FC = () => {
     const [failableIds, setFailableIds] = useState<string[]>([]);
 
     const loadInProgress = () => {
-        OmniAPI.getAll("failable-machines").then(setFailableIds).catch(() => setFailableIds([]));
-        OmniAPI.getPublic("machinestatus").then((res: any) => {
+        // Both or neither: without the status there is no progress to check the percentage against
+        Promise.all([OmniAPI.getAll("failable-machines"), OmniAPI.getPublic("machinestatus")]).then(([ids, res]: [string[], any]) => {
             const all = [...(res?.loners ?? []), ...(res?.groups ?? []).flatMap((g: any) => g.machines ?? [])];
             setInProgress(Object.fromEntries(all.filter((m: any) => m.in_use).map((m: any) => [m.id, m])));
-        }).catch(() => setInProgress({}));
+            setFailableIds(ids);
+        }).catch(() => {
+            setInProgress({});
+            setFailableIds([]);
+            showAlert("Could not load the machines in use. Please refresh the page to try again.");
+        });
     };
 
     useEffect(() => {

@@ -1,8 +1,9 @@
 import React from 'react';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import FailureLog from '../src/components/MyForge/tabs/FailureLog';
 import { FailAMachineForm } from '../src/components/MyForge/tabs/FailAMachine';
+import SiteDialogs from '../src/components/shared/SiteDialogs';
 
 const api = vi.hoisted(() => ({ getAll: vi.fn(), getEvery: vi.fn(), getPublic: vi.fn() }));
 vi.mock('src/apis/OmniAPI', () => ({ OmniAPI: api }));
@@ -56,4 +57,16 @@ it('offers only the machines a failure can be recorded for', async () => {
     await waitFor(() => expect(screen.getByRole('option', { name: 'Alpha' })).toBeTruthy());
     expect(api.getAll).toHaveBeenCalledWith('failable-machines');
     expect(screen.queryByRole('option', { name: 'Already Failed' })).toBeNull();
+});
+
+it('offers no machines, and says so, when their progress cannot be loaded', async () => {
+    api.getEvery.mockResolvedValue([{ id: 'a', name: 'Alpha' }]);
+    api.getPublic.mockRejectedValue(new Error('offline'));
+    api.getAll.mockResolvedValue(['a']);
+
+    render(<><FailAMachineForm /><SiteDialogs /></>);
+
+    expect(await screen.findByText(/Could not load the machines in use/)).toBeTruthy();
+    expect(screen.queryByText('Alpha')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
 });

@@ -25,6 +25,11 @@ const stacked = (value: string, note?: string | null) => (
     </span>
 );
 
+const failedCell = (usage: MachineUsageDetails) => {
+    const time = failureTime(usage);
+    return time === null ? formatCell(Boolean(usage.failed)) : dateAndTime.format(time);
+};
+
 const columns: ColumnDef<MachineUsageDetails>[] = [
     {
         key: 'member',
@@ -61,10 +66,8 @@ const columns: ColumnDef<MachineUsageDetails>[] = [
     {
         key: 'failed',
         label: 'Failed',
-        render: (u) => {
-            const time = failureTime(u);
-            return time === null ? formatCell(Boolean(u.failed)) : dateAndTime.format(time);
-        },
+        render: failedCell,
+        text: failedCell,
         sortValue: failureTime,
     },
 ];
@@ -111,7 +114,7 @@ const EditUsage: React.FC<{ usage: MachineUsageDetails; onClose: () => void; onS
     return (
         <AdminFormDialog
             open
-            onOpenChange={(open) => { if (!open) onClose(); }}
+            onOpenChange={(open) => { if (!open && !busy) onClose(); }}
             title="Editing a Usage"
             onSubmit={save}
             busy={busy}
