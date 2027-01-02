@@ -292,6 +292,8 @@ class UsageDetailsResponse(UsageResponse):
 
     id: UUID4
     machine_id: UUID4
+    user_name: str
+    user_rcsid: str
     materials: list[UsageMaterial]
 
 
